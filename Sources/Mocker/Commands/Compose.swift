@@ -163,7 +163,7 @@ enum ComposeFormatter {
 
 // MARK: - Subcommands
 
-struct ComposeUp: AsyncParsableCommand {
+struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "up",
         abstract: "Create and start containers"
@@ -278,7 +278,24 @@ struct ComposeUp: AsyncParsableCommand {
         }
     }
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if alwaysRecreateDeps { ignored.append("--always-recreate-deps") }
+        if noDeps { ignored.append("--no-deps") }
+        if noStart { ignored.append("--no-start") }
+        if pullPolicy != nil { ignored.append("--pull") }
+        if removeOrphans { ignored.append("--remove-orphans") }
+        if renewAnonVolumes { ignored.append("--renew-anon-volumes") }
+        if !scale.isEmpty { ignored.append("--scale") }
+        if timeout != nil { ignored.append("--timeout") }
+        if wait { ignored.append("--wait") }
+        if waitTimeout != nil { ignored.append("--wait-timeout") }
+        if watch { ignored.append("--watch") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         var (composeFile, project, projectDir) = try options.loadCompose()
         let config = MockerConfig()
 
@@ -328,7 +345,7 @@ struct ComposeUp: AsyncParsableCommand {
     }
 }
 
-struct ComposeDown: AsyncParsableCommand {
+struct ComposeDown: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "down",
         abstract: "Stop and remove containers, networks"
@@ -348,7 +365,14 @@ struct ComposeDown: AsyncParsableCommand {
     @Option(name: .long, help: "Remove images used by services (all|local)")
     var rmi: String?
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if removeOrphans { ignored.append("--remove-orphans") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let (composeFile, project, projectDir) = try options.loadCompose()
         let config = MockerConfig()
         let removeImages = try Self.parseRemoveImages(rmi)
@@ -953,7 +977,7 @@ struct ComposeExec: AsyncParsableCommand {
 
 // MARK: - Compose Run
 
-struct ComposeRun: AsyncParsableCommand {
+struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "run",
         abstract: "Run a one-off command on a service",
@@ -1052,7 +1076,27 @@ struct ComposeRun: AsyncParsableCommand {
         }
     }
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if user != nil { ignored.append("--user") }
+        if !volume.isEmpty { ignored.append("--volume") }
+        if !publish.isEmpty { ignored.append("--publish") }
+        if build { ignored.append("--build") }
+        if !capAdd.isEmpty { ignored.append("--cap-add") }
+        if !capDrop.isEmpty { ignored.append("--cap-drop") }
+        if !envFromFile.isEmpty { ignored.append("--env-from-file") }
+        if !label.isEmpty { ignored.append("--label") }
+        if name != nil { ignored.append("--name") }
+        if pullPolicy != nil { ignored.append("--pull") }
+        if removeOrphans { ignored.append("--remove-orphans") }
+        if servicePorts { ignored.append("--service-ports") }
+        if useAliases { ignored.append("--use-aliases") }
+        if publishAll { ignored.append("--publish-all") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let (composeFile, _, _) = try options.loadCompose()
         let config = MockerConfig()
 
@@ -1288,7 +1332,7 @@ struct ComposeRm: AsyncParsableCommand {
 
 // MARK: - Compose Config
 
-struct ComposeConfig: AsyncParsableCommand {
+struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "config",
         abstract: "Validate and view the Compose file"
@@ -1353,7 +1397,28 @@ struct ComposeConfig: AsyncParsableCommand {
     @Flag(name: .long, help: "Print the variable names, one per line")
     var variables = false
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if environment { ignored.append("--environment") }
+        if format != nil && format != "yaml" { ignored.append("--format") }
+        if hash != nil { ignored.append("--hash") }
+        if imagesList { ignored.append("--images") }
+        if lockImageDigests { ignored.append("--lock-image-digests") }
+        if models { ignored.append("--models") }
+        if networksList { ignored.append("--networks") }
+        if noEnvResolution { ignored.append("--no-env-resolution") }
+        if noInterpolate { ignored.append("--no-interpolate") }
+        if noNormalize { ignored.append("--no-normalize") }
+        if noPathResolution { ignored.append("--no-path-resolution") }
+        if output != nil { ignored.append("--output") }
+        if profiles { ignored.append("--profiles") }
+        if resolveImageDigests { ignored.append("--resolve-image-digests") }
+        if variables { ignored.append("--variables") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let (composeFile, project, _) = try options.loadCompose()
 
         if quiet { return }
@@ -1455,7 +1520,7 @@ struct ComposeConfig: AsyncParsableCommand {
 
 // MARK: - Compose Create
 
-struct ComposeCreate: AsyncParsableCommand {
+struct ComposeCreate: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "create",
         abstract: "Create containers for a service"
@@ -1499,7 +1564,16 @@ struct ComposeCreate: AsyncParsableCommand {
         }
     }
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if pull != nil { ignored.append("--pull") }
+        if removeOrphans { ignored.append("--remove-orphans") }
+        if !scale.isEmpty { ignored.append("--scale") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         // create is essentially up without starting — for now delegate to up
         var (composeFile, project, projectDir) = try options.loadCompose()
         let config = MockerConfig()

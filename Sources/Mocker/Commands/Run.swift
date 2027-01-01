@@ -2,7 +2,7 @@ import ArgumentParser
 import MockerKit
 import Foundation
 
-struct Run: AsyncParsableCommand {
+struct Run: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         abstract: "Create and run a new container",
         discussion: "Usage: mocker run [OPTIONS] IMAGE [COMMAND] [ARG...]"
@@ -319,44 +319,86 @@ struct Run: AsyncParsableCommand {
         }
     }
 
-    func run() async throws {
-        // Fail-fast for flags not supported by Apple Containerization runtime
-        var unsupported: [String] = []
-        if gpus != nil { unsupported.append("--gpus") }
-        if !device.isEmpty { unsupported.append("--device") }
-        if !capAdd.isEmpty { unsupported.append("--cap-add") }
-        if !capDrop.isEmpty { unsupported.append("--cap-drop") }
-        if privileged { unsupported.append("--privileged") }
-        if readOnly { unsupported.append("--read-only") }
-        if !securityOpt.isEmpty { unsupported.append("--security-opt") }
-        if pid != nil { unsupported.append("--pid") }
-        if ipc != nil { unsupported.append("--ipc") }
-        if userns != nil { unsupported.append("--userns") }
-        if cgroupParent != nil { unsupported.append("--cgroup-parent") }
-        if oomKillDisable { unsupported.append("--oom-kill-disable") }
-        if pidsLimit != nil { unsupported.append("--pids-limit") }
-        if !link.isEmpty { unsupported.append("--link") }
-        if logDriver != nil { unsupported.append("--log-driver") }
-        if runtime != nil { unsupported.append("--runtime") }
-        if isolation != nil { unsupported.append("--isolation") }
-        if !blkioWeightDevice.isEmpty { unsupported.append("--blkio-weight-device") }
-        if !deviceReadBps.isEmpty { unsupported.append("--device-read-bps") }
-        if !deviceWriteBps.isEmpty { unsupported.append("--device-write-bps") }
-        if !deviceReadIops.isEmpty { unsupported.append("--device-read-iops") }
-        if !deviceWriteIops.isEmpty { unsupported.append("--device-write-iops") }
-        if healthCmd != nil { unsupported.append("--health-cmd") }
-        if `init` { unsupported.append("--init") }
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if gpus != nil { ignored.append("--gpus") }
+        if !device.isEmpty { ignored.append("--device") }
+        if !capAdd.isEmpty { ignored.append("--cap-add") }
+        if !capDrop.isEmpty { ignored.append("--cap-drop") }
+        if privileged { ignored.append("--privileged") }
+        if readOnly { ignored.append("--read-only") }
+        if !securityOpt.isEmpty { ignored.append("--security-opt") }
+        if pid != nil { ignored.append("--pid") }
+        if ipc != nil { ignored.append("--ipc") }
+        if userns != nil { ignored.append("--userns") }
+        if cgroupParent != nil { ignored.append("--cgroup-parent") }
+        if oomKillDisable { ignored.append("--oom-kill-disable") }
+        if pidsLimit != nil { ignored.append("--pids-limit") }
+        if !link.isEmpty { ignored.append("--link") }
+        if logDriver != nil { ignored.append("--log-driver") }
+        if runtime != nil { ignored.append("--runtime") }
+        if isolation != nil { ignored.append("--isolation") }
+        if !blkioWeightDevice.isEmpty { ignored.append("--blkio-weight-device") }
+        if !deviceReadBps.isEmpty { ignored.append("--device-read-bps") }
+        if !deviceWriteBps.isEmpty { ignored.append("--device-write-bps") }
+        if !deviceReadIops.isEmpty { ignored.append("--device-read-iops") }
+        if !deviceWriteIops.isEmpty { ignored.append("--device-write-iops") }
+        if healthCmd != nil { ignored.append("--health-cmd") }
+        if `init` { ignored.append("--init") }
         // Apple Containerization has no swap concept (each container is a VM with a
         // fixed memory allocation, not a cgroup) — accepting these silently would hide
         // that a swap-based safety net for over-limit spikes never actually exists. See #62.
-        if memorySwap != nil { unsupported.append("--memory-swap") }
-        if memorySwappiness != nil { unsupported.append("--memory-swappiness") }
-        if memoryReservation != nil { unsupported.append("--memory-reservation") }
-        if !unsupported.isEmpty {
-            let flags = unsupported.joined(separator: ", ")
-            FileHandle.standardError.write(Data("WARNING: flags not supported by Apple Containerization runtime (ignored): \(flags)\n".utf8))
-        }
+        if memorySwap != nil { ignored.append("--memory-swap") }
+        if memorySwappiness != nil { ignored.append("--memory-swappiness") }
+        if memoryReservation != nil { ignored.append("--memory-reservation") }
+        if pull != "missing" { ignored.append("--pull") }
+        if restart != "no" { ignored.append("--restart") }
+        if hostname != nil && hostname != name { ignored.append("--hostname") }
+        if !mount.isEmpty { ignored.append("--mount") }
+        if shmSize != nil { ignored.append("--shm-size") }
+        if stopSignal != "SIGTERM" { ignored.append("--stop-signal") }
+        if stopTimeout != nil { ignored.append("--stop-timeout") }
+        if !annotation.isEmpty { ignored.append("--annotation") }
+        if !attach.isEmpty { ignored.append("--attach") }
+        if blkioWeight != nil { ignored.append("--blkio-weight") }
+        if cgroupns != nil { ignored.append("--cgroupns") }
+        if cpuShares != nil { ignored.append("--cpu-shares") }
+        if cpuPeriod != nil { ignored.append("--cpu-period") }
+        if cpuQuota != nil { ignored.append("--cpu-quota") }
+        if cpuRtPeriod != nil { ignored.append("--cpu-rt-period") }
+        if cpuRtRuntime != nil { ignored.append("--cpu-rt-runtime") }
+        if cpusetCpus != nil { ignored.append("--cpuset-cpus") }
+        if cpusetMems != nil { ignored.append("--cpuset-mems") }
+        if !deviceCgroupRule.isEmpty { ignored.append("--device-cgroup-rule") }
+        if domainname != nil { ignored.append("--domainname") }
+        if !groupAdd.isEmpty { ignored.append("--group-add") }
+        if healthInterval != nil { ignored.append("--health-interval") }
+        if healthRetries != nil { ignored.append("--health-retries") }
+        if healthStartInterval != nil { ignored.append("--health-start-interval") }
+        if healthStartPeriod != nil { ignored.append("--health-start-period") }
+        if healthTimeout != nil { ignored.append("--health-timeout") }
+        if ip != nil { ignored.append("--ip") }
+        if ip6 != nil { ignored.append("--ip6") }
+        if !labelFile.isEmpty { ignored.append("--label-file") }
+        if !linkLocalIp.isEmpty { ignored.append("--link-local-ip") }
+        if !logOpt.isEmpty { ignored.append("--log-opt") }
+        if macAddress != nil { ignored.append("--mac-address") }
+        if !networkAlias.isEmpty { ignored.append("--network-alias") }
+        if noHealthcheck { ignored.append("--no-healthcheck") }
+        if oomScoreAdj != nil { ignored.append("--oom-score-adj") }
+        if publishAll { ignored.append("--publish-all") }
+        if !storageOpt.isEmpty { ignored.append("--storage-opt") }
+        if !sysctl.isEmpty { ignored.append("--sysctl") }
+        if !ulimit.isEmpty { ignored.append("--ulimit") }
+        if useApiSocket { ignored.append("--use-api-socket") }
+        if uts != nil { ignored.append("--uts") }
+        if volumeDriver != nil { ignored.append("--volume-driver") }
+        if !volumesFrom.isEmpty { ignored.append("--volumes-from") }
+        return ignored
+    }
 
+    func run() async throws {
+        warnAboutIgnoredOptions()
         let config = MockerConfig()
         try config.ensureDirectories()
         let engine = try ContainerEngine(config: config)

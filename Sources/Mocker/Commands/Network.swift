@@ -17,7 +17,7 @@ struct NetworkCommand: AsyncParsableCommand {
     )
 }
 
-struct NetworkCreate: AsyncParsableCommand {
+struct NetworkCreate: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "create",
         abstract: "Create a network"
@@ -77,7 +77,25 @@ struct NetworkCreate: AsyncParsableCommand {
     @Option(name: .long, help: "Control the network's scope")
     var scope: String?
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if !auxAddress.isEmpty { ignored.append("--aux-address") }
+        if configFrom != nil { ignored.append("--config-from") }
+        if configOnly { ignored.append("--config-only") }
+        if ingress { ignored.append("--ingress") }
+        if `internal` { ignored.append("--internal") }
+        if !ipRange.isEmpty { ignored.append("--ip-range") }
+        if ipamDriver != nil { ignored.append("--ipam-driver") }
+        if !ipamOpt.isEmpty { ignored.append("--ipam-opt") }
+        if ipv6 { ignored.append("--ipv6") }
+        if !label.isEmpty { ignored.append("--label") }
+        if !opt.isEmpty { ignored.append("--opt") }
+        if scope != nil { ignored.append("--scope") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let config = MockerConfig()
         try config.ensureDirectories()
         let manager = try NetworkManager(config: config)
