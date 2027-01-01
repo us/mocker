@@ -136,6 +136,11 @@ public struct PortMapping: Codable, Sendable, CustomStringConvertible {
         return "\(hostPart)\(hostPort):\(containerPort)/\(portProtocol.rawValue)"
     }
 
+    /// Where the port listens on this machine, as `docker port` prints it.
+    public var hostAddress: String {
+        "\(hostIp ?? "0.0.0.0"):\(hostPort)"
+    }
+
     /// Parse a port mapping string. Accepts the common Docker/Compose forms:
     ///   "80"                      -> same host and container port
     ///   "8080:80"                 -> explicit host:container
