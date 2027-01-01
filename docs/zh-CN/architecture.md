@@ -56,8 +56,7 @@ Sources/
 │   │   ├── ContainerEngine.swift    # actor：run/stop/rm/logs/exec/inspect
 │   │   └── ContainerStore.swift     # actor：JSON 持久化
 │   ├── Image/
-│   │   ├── ImageManager.swift       # actor：pull/push/build/tag/rmi
-│   │   └── ImageStore.swift         # actor：JSON 持久化
+│   │   └── ImageManager.swift       # actor：pull/push/build/tag/rmi
 │   ├── Network/
 │   │   └── NetworkManager.swift     # actor：create/list/remove/connect
 │   ├── Volume/
@@ -303,7 +302,6 @@ Mocker 全程使用 Swift 6 严格并发模型：
 | `ContainerEngine` | `actor` |
 | `ContainerStore` | `actor` |
 | `ImageManager` | `actor` |
-| `ImageStore` | `actor` |
 | `NetworkManager` | `actor` |
 | `VolumeManager` | `actor` |
 | `ComposeOrchestrator` | `actor` |

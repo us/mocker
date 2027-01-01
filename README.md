@@ -343,7 +343,7 @@ mocker/
 │   │   ├── Models/         # Data types (ContainerInfo, ImageInfo, ...)
 │   │   ├── Config/         # MockerConfig (~/.mocker/ paths)
 │   │   ├── Container/      # ContainerEngine + ContainerStore (actor)
-│   │   ├── Image/          # ImageManager + ImageStore (actor)
+│   │   ├── Image/          # ImageManager (actor)
 │   │   ├── Network/        # NetworkManager (actor)
 │   │   ├── Volume/         # VolumeManager (actor)
 │   │   └── Compose/        # ComposeFile parser + ComposeOrchestrator
