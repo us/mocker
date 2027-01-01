@@ -79,8 +79,8 @@ public actor ContainerEngine {
     /// The name a new container gets, or an error when our store already has one by that name.
     private func claimName(_ containerConfig: ContainerConfig) async throws -> String {
         let name = containerConfig.name ?? generateName()
-        if let existing = try await store.findByName(name) {
-            throw MockerError.containerAlreadyExists(existing.name)
+        if try await store.find(name) != nil {
+            throw MockerError.containerAlreadyExists(name)
         }
         // One the runtime has but we do not (made outside mocker): recording it would let
         // `mocker rm` delete someone else's container.
@@ -726,9 +726,7 @@ public actor ContainerEngine {
     /// runtime restarts or a container exits on its own. Every command resolves through
     /// here, so each one acts on the runtime's view instead of that record.
     private func resolve(_ identifier: String) async throws -> ContainerInfo {
-        var found = try await store.findByName(identifier)
-        if found == nil { found = try await store.findByIDPrefix(identifier) }
-        guard let container = found else { throw MockerError.containerNotFound(identifier) }
+        guard let container = try await store.find(identifier) else { throw MockerError.containerNotFound(identifier) }
         guard let liveIDs = await liveIDs() else { return container }
         return try await reconcile(container, liveIDs: liveIDs)
     }

@@ -17,12 +17,7 @@ struct Wait: AsyncParsableCommand {
         for identifier in containers {
             // Poll until the container is no longer running
             while true {
-                let all = try await engine.list(all: true)
-                guard let container = all.first(where: {
-                    $0.name == identifier || $0.id == identifier || $0.id.hasPrefix(identifier)
-                }) else {
-                    throw MockerError.containerNotFound(identifier)
-                }
+                let container = try await engine.inspect(identifier)
                 if container.state != .running {
                     // Docker outputs just the exit code
                     print("0")

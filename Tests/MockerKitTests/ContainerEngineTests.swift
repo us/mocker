@@ -5,6 +5,22 @@ import Foundation
 @Suite("ContainerEngine Tests")
 struct ContainerEngineTests {
 
+    @Test("rm -f on the start of a name removes nothing")
+    func testRemoveNeedsTheWholeName() async throws {
+        let config = MockerConfig(
+            dataRoot: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path)
+        try config.ensureDirectories()
+        let store = try ContainerStore(path: config.containersPath)
+        try await store.save(ContainerInfo(
+            id: "db-prod", name: "db-prod", image: "postgres", state: .exited, status: "", created: Date()))
+        let engine = try ContainerEngine(config: config)
+
+        for identifier in ["db", ""] {
+            await #expect(throws: MockerError.self) { _ = try await engine.remove(identifier, force: true) }
+        }
+        #expect(try await store.find("db-prod") != nil)
+    }
+
     @Test("Create throws unsupported error")
     func testCreateUnsupported() async throws {
         let config = MockerConfig()

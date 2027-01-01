@@ -1562,7 +1562,7 @@ struct ComposeImages: AsyncParsableCommand {
             let parts = c.image.split(separator: ":")
             let repo = String(parts.first ?? "")
             let tag = parts.count > 1 ? String(parts[1]) : "latest"
-            return [c.name, repo, tag, c.shortID, "N/A"]
+            return [c.name, repo, tag, c.id, "N/A"]
         }
         TableFormatter.print(headers: headers, rows: rows)
     }

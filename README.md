@@ -393,7 +393,7 @@ Mocker aims for full CLI compatibility with Docker. Key behaviors matched:
 - `pull` idempotency: re-pulling an existing image shows "Image is up to date"
 - Compose container naming: `project-service-1` (hyphen, not underscore)
 - `stop` and `rm` echo back the identifier provided by the user
-- Short IDs are 12 characters (first 12 of full 64-char hex ID)
+- Image IDs are cut to 12 characters. A container's ID is its name, and it is printed whole so it can be passed back to a command
 
 ## Building & Testing
 

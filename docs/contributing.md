@@ -143,7 +143,7 @@ Key compatibility rules:
 - Error messages must match: `Error response from daemon: ...`
 - `inspect` always returns a JSON array `[{...}]`
 - `stop` and `rm` echo back the user's input identifier (not the resolved name)
-- Short IDs are exactly 12 characters
+- Image IDs are cut to exactly 12 characters; a container ID is its name and is printed whole
 
 ### Naming
 

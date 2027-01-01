@@ -31,7 +31,7 @@ struct Stats: AsyncParsableCommand {
         let rows = results.map { (c, s) in
             let memPct = s.memLimit > 0 ? (Double(s.memUsage) / Double(s.memLimit) * 100) : 0
             return [
-                c.shortID,
+                c.id,
                 c.name,
                 String(format: "%.2f%%", s.cpuPercent),
                 "\(formatBytes(s.memUsage)) / \(formatBytes(s.memLimit))",
