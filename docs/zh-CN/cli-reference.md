@@ -99,7 +99,8 @@ mocker run -d -e DB_HOST=localhost -e DB_PORT=5432 myapp:latest
 mocker run -d -v /host/config:/app/config:ro myapp:latest
 
 # 使用命名卷
-mocker run -d -v pgdata:/var/lib/postgresql/data postgres:15
+mocker run -d -e POSTGRES_PASSWORD=secret -e PGDATA=/var/lib/postgresql/data/pgdata \
+  -v pgdata:/var/lib/postgresql/data postgres:15
 
 # 设置重启策略
 mocker run -d --restart always --name db postgres:15
