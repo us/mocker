@@ -78,17 +78,22 @@ public actor ContainerEngine {
 
     /// The name a new container gets, or an error when our store already has one by that name.
     private func claimName(_ containerConfig: ContainerConfig) async throws -> String {
-        guard let name = containerConfig.name else {
-            return Self.generateName(taken: Set(try await store.listAll().map(\.name)))
-        }
-        if try await store.find(name) != nil {
-            throw MockerError.containerAlreadyExists(name)
-        }
         // One the runtime has but we do not (made outside mocker): recording it would let
         // `mocker rm` delete someone else's container.
-        if (try? await runCLI(["inspect", name]))?.1 == 0 {
-            throw MockerError.containerAlreadyExists(name)
+        func runtimeHas(_ name: String) async -> Bool {
+            (try? await runCLI(["inspect", name]))?.1 == 0
         }
+        guard let name = containerConfig.name else {
+            var taken = Set(try await store.listAll().map(\.name))
+            var name = Self.generateName(taken: taken)
+            while await runtimeHas(name) {
+                taken.insert(name)
+                name = Self.generateName(taken: taken)
+            }
+            return name
+        }
+        if try await store.find(name) != nil { throw MockerError.containerAlreadyExists(name) }
+        if await runtimeHas(name) { throw MockerError.containerAlreadyExists(name) }
         return name
     }
 
