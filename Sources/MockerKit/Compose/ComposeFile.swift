@@ -480,7 +480,7 @@ public struct ComposeFile: Sendable {
                 throw MockerError.composeParseError("""
                     service "\(service.name)" refers to undefined volume \(source)
                     Declare it under the top-level "volumes:". If "\(service.name)" has run before, its data is \
-                    inside the container. Keep it like this, or with the database's own dump and restore:
+                    inside the container. For a database use its own dump and restore. Other files:
                       mocker compose exec \(service.name) tar -cf - -C \(mount.destination) . > \(source).tar
                       (declare the volume)
                       mocker compose up -d --force-recreate \(service.name)
