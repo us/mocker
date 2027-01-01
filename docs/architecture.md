@@ -265,7 +265,7 @@ CLI Run.run()
   │
   └─ ContainerEngine.run(config)
         │
-        ├─ ContainerStore.findByName("web")  → nil (no conflict)
+        ├─ ContainerStore.find("web")  → nil (no conflict)
         │
         ├─ Apple container CLI → start container VM
         │

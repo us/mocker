@@ -131,7 +131,7 @@ final class HTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         case (.GET, let p) where p.hasPrefix("/containers/") && p.hasSuffix("/json") && p != "/containers/json":
             let id = String(p.dropFirst("/containers/".count).dropLast("/json".count))
             Task {
-                let containers = (try? await self.engine.list(all: true)) ?? []
+                let containers = id.count == 12 ? (try? await self.engine.list(all: true)) ?? [] : []
                 if let info = try? await self.engine.inspect(Self.wholeID(id, in: containers)) {
                     self.respondEncodable(channel, head, .ok, mapToContainerInspect(info))
                 } else {
