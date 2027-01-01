@@ -160,6 +160,12 @@ struct ComposeOrchestratorTests {
         let stored = ImageInfo(id: "abc", repository: "docker.io/library/my-app-web", tag: "latest")
         #expect(ComposeService.imageMatches(stored, tag: "my-app-web"))
         #expect(!ComposeService.imageMatches(stored, tag: "app-web"))
+        for name in ["me/app", "docker.io/me/app"] {
+            let listed = ImageInfo(id: "abc", repository: name, tag: "latest")
+            #expect(ComposeService.imageMatches(listed, tag: "me/app"))
+            #expect(ComposeService.imageMatches(listed, tag: "docker.io/me/app:latest"))
+            #expect(!ComposeService.imageMatches(listed, tag: "app"))
+        }
         let other = ImageInfo(id: "abc", repository: "ghcr.io/me/app", tag: "v1")
         #expect(ComposeService.imageMatches(other, tag: "ghcr.io/me/app:v1"))
         #expect(!ComposeService.imageMatches(other, tag: "me/app:v1"))
