@@ -42,9 +42,15 @@ struct ComposeFileVolumesTests {
         "{type: bind, source: , target: /d}",
         "{type: bind, source: \"\", target: /d}",
         "{type: volume, source: data, target: /d, volume: {subpath: a}}",
+        "{type: bind, source: \"/a:b\", target: /d}",
+        "${NOT_SET_ANYWHERE}:/d",
+        "${NOT_SET_ANYWHERE}:/d:ro",
     ])
     func refused(entry: String) throws {
-        let compose = try file("      - \(entry)")
+        let dir = try ComposeTestHelpers.makeProjectDir()
+        let compose = try ComposeFile.load(
+            content: "services:\n  db:\n    image: postgres:15\n    volumes:\n      - \(entry)\nvolumes: {data: }\n",
+            projectDir: dir)
         #expect(compose.services["db"]?.volumes == [])
         #expect { try compose.validateVolumes() } throws: { $0.localizedDescription.contains("service \"db\"") }
     }
@@ -92,6 +98,12 @@ struct ComposeFileVolumesTests {
         let compose = ComposeFile.merge([base, overlay])
         #expect(compose.volumeWarnings.count == 1)
         #expect(throws: MockerError.self) { try compose.validateVolumes() }
+    }
+
+    @Test("A second file that replaces the volumes replaces their errors too")
+    func overlayReplacesErrors() throws {
+        let base = try file("      - {type: bind, source: \"\", target: /d}")
+        try ComposeFile.merge([base, file("      - /etc:/d")]).validateVolumes()
     }
 
     @Test("Only the requested services are checked")

@@ -82,32 +82,8 @@ public actor ComposeOrchestrator {
             }
         }
 
-        // An unusable name, a missing external volume and a native volume that several
-        // services would attach at once have to fail here, before any network or service
-        // is created, rather than as a runtime error half-way through.
         let shared = Self.sharedVolumes(composeFile: composeFile, projectName: projectName)
-        if !composeFile.volumes.isEmpty {
-            let existing = Set(try await volumeManager.list().map(\.name))
-            for volume in composeFile.volumes.values {
-                let name = volume.runtimeName(projectName: projectName)
-                let isDirectory = try volumeManager.directoryPath(name) != nil
-                if shared.contains(name) {
-                    guard isDirectory || !existing.contains(name) else {
-                        let fix = volume.external
-                            ? "mount it in one service only"
-                            : "copy its data out, then remove it (mocker volume rm \(name)) so it is recreated as a shared directory volume"
-                        throw MockerError.operationFailed(
-                            "volume \(name) is mounted by several services, but it is a native volume, which only one running container can attach; \(fix)")
-                    }
-                } else if !isDirectory && !volume.external {
-                    try VolumeManager.validateNewName(name)
-                }
-                guard !volume.external || existing.contains(name) else {
-                    throw MockerError.operationFailed(
-                        "volume \(name) declared as external, but could not be found")
-                }
-            }
-        }
+        try await checkVolumes(composeFile, shared: shared)
 
         // Create networks
         for (fullName, driver) in Self.networksToCreate(composeFile: composeFile, projectName: projectName) {
@@ -464,6 +440,8 @@ public actor ComposeOrchestrator {
         var recreated = composeFile
         if let service { recreated.services = recreated.services.filter { $0.key == service } }
         try Self.checkMounts(recreated, projectDir: projectDir)
+        try await checkVolumes(
+            composeFile, shared: Self.sharedVolumes(composeFile: composeFile, projectName: projectName))
 
         var events: [ComposeEvent] = []
         let containers = try await ps()
@@ -663,6 +641,34 @@ public actor ComposeOrchestrator {
         )
 
         return try await engine.run(config)
+    }
+
+    /// An unusable name, a missing external volume and a native volume that several services
+    /// would attach at once have to fail before any network, volume or container is touched,
+    /// rather than as a runtime error half-way through.
+    private func checkVolumes(_ composeFile: ComposeFile, shared: Set<String>) async throws {
+        if !composeFile.volumes.isEmpty {
+            let existing = Set(try await volumeManager.list().map(\.name))
+            for volume in composeFile.volumes.values {
+                let name = volume.runtimeName(projectName: projectName)
+                let isDirectory = try volumeManager.directoryPath(name) != nil
+                if shared.contains(name) {
+                    guard isDirectory || !existing.contains(name) else {
+                        let fix = volume.external
+                            ? "mount it in one service only"
+                            : "copy its data out, then remove it (mocker volume rm \(name)) so it is recreated as a shared directory volume"
+                        throw MockerError.operationFailed(
+                            "volume \(name) is mounted by several services, but it is a native volume, which only one running container can attach; \(fix)")
+                    }
+                } else if !isDirectory && !volume.external {
+                    try VolumeManager.validateNewName(name)
+                }
+                guard !volume.external || existing.contains(name) else {
+                    throw MockerError.operationFailed(
+                        "volume \(name) declared as external, but could not be found")
+                }
+            }
+        }
     }
 
     /// Everything about mounts that is known to fail, checked before `up` or `restart`

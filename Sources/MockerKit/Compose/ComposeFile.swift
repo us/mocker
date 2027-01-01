@@ -469,16 +469,22 @@ public struct ComposeFile: Sendable {
                 throw MockerError.composeParseError("service \"\(service.name)\": \(error)")
             }
             for spec in service.volumes {
-                let source = try VolumeMount.parse(spec).source
+                let mount = try VolumeMount.parse(spec)
+                let source = mount.source
                 guard !source.isEmpty, !source.contains("/"), !source.hasPrefix("."), !source.hasPrefix("~"),
                       volumes[source] == nil else { continue }
                 // Declaring it is not enough: the service's hash stays the same, so a plain
-                // `up` would keep the old container and leave the new volume empty.
+                // `up` would keep the old container and leave the new volume empty. And not
+                // `cp`: the runtime's copy into a mounted volume reports success but writes
+                // beneath the mount (apple/container#2535).
                 throw MockerError.composeParseError("""
                     service "\(service.name)" refers to undefined volume \(source)
                     Declare it under the top-level "volumes:". If "\(service.name)" has run before, its data is \
-                    inside the container: copy it out while it runs (mocker compose cp), then run \
-                    "mocker compose up --force-recreate" and copy it back.
+                    inside the container. Keep it like this, or with the database's own dump and restore:
+                      mocker compose exec \(service.name) tar -cf - -C \(mount.destination) . > \(source).tar
+                      (declare the volume)
+                      mocker compose up -d --force-recreate \(service.name)
+                      mocker compose exec -i \(service.name) tar -xf - -C \(mount.destination) < \(source).tar
                     """)
             }
         }
@@ -734,8 +740,13 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: other.restartPolicyMaxAttempts ?? restartPolicyMaxAttempts,
             restartPolicyWindow: other.restartPolicyWindow ?? restartPolicyWindow
         )
-        result.volumeErrors = volumeErrors + other.volumeErrors
-        result.volumeWarnings = volumeWarnings + other.volumeWarnings
+        if other.volumes.isEmpty {
+            result.volumeErrors = volumeErrors + other.volumeErrors
+            result.volumeWarnings = volumeWarnings + other.volumeWarnings
+        } else {
+            result.volumeErrors = other.volumeErrors
+            result.volumeWarnings = other.volumeWarnings
+        }
         return result
     }
 
@@ -775,13 +786,24 @@ public struct ComposeService: Sendable {
         for entry in value as? [Any] ?? [] {
             guard let dict = entry as? [String: Any] else {
                 let spec = "\(entry)"
-                if spec.contains(":") { specs.append(spec) } else { add(anonymous: spec) }
+                if spec.hasPrefix(":") {
+                    errors.append("volume \(spec) has no source, is a variable empty?")
+                } else if spec.contains(":") {
+                    specs.append(spec)
+                } else {
+                    add(anonymous: spec)
+                }
                 continue
             }
             // `source:` without a value is NSNull, an empty variable an empty text.
             let source = (dict["source"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             guard let target = dict["target"] as? String, !target.isEmpty else {
                 errors.append("a volume entry has no target")
+                continue
+            }
+            // The short form could not tell where the source ends.
+            guard !"\(source ?? "")\(target)".contains(":") else {
+                errors.append("volume \(target) has a colon in its source or target, which is not supported")
                 continue
             }
             let mode = dict["read_only"] as? Bool == true ? ":ro" : ""
