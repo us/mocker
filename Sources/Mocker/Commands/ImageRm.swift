@@ -23,7 +23,7 @@ struct ImageRm: AsyncParsableCommand {
         let config = MockerConfig()
         let manager = try ImageManager(config: config)
 
-        for reference in images {
+        try await forEachName(images) { reference in
             let removal = try await manager.remove(reference, force: force)
             for image in removal.untagged {
                 print("Untagged: \(image.reference)")

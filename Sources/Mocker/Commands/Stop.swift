@@ -19,8 +19,9 @@ struct Stop: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        for identifier in containers {
-            _ = try await engine.stop(identifier)
+        try await forEachName(containers) { identifier in
+            // A container that has already stopped is what was asked for.
+            do { _ = try await engine.stop(identifier) } catch MockerError.containerNotRunning {}
             // Docker echoes back exactly what the user provided
             print(identifier)
         }
