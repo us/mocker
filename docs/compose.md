@@ -140,12 +140,21 @@ services:
     image: node
     volumes: ["static:/out"]
   db:
-    image: postgres
+    image: postgres:15
+    environment:
+      POSTGRES_PASSWORD: secret
+      PGDATA: /var/lib/postgresql/data/pgdata      # see below
     volumes: ["pgdata:/var/lib/postgresql/data"]   # one service: native volume
 volumes:
   static:
   pgdata:
 ```
+
+A new native volume is not empty: it holds the `lost+found` folder of its filesystem.
+Postgres refuses to create a database in a folder that is not empty ("directory exists but
+is not empty"), so point `PGDATA` at a subfolder of the mount, as above. Set it for a new
+database only: an existing one would stay in its old place and a second, empty one would
+start beside it.
 
 Volumes created by earlier releases are directories and keep working as they are.
 

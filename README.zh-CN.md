@@ -247,6 +247,7 @@ services:
     environment:
       POSTGRES_PASSWORD: secret
       POSTGRES_DB: myapp
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - pgdata:/var/lib/postgresql/data
 

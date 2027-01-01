@@ -130,9 +130,15 @@ volumes:
 ```yaml
 services:
   db:
+    image: postgres:15
+    environment:
+      POSTGRES_PASSWORD: secret
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - db-data:/var/lib/postgresql/data
 ```
+
+新建的原生卷并不是空的：其中有文件系统自带的 `lost+found` 目录，而 Postgres 拒绝在非空目录中初始化数据库。因此请像上面那样把 `PGDATA` 指向挂载点下的子目录。仅对新数据库这样设置：已有的数据库会留在原位置，旁边会另外启动一个空数据库。
 
 卷名为 `<项目>-<卷名>`。只被一个服务挂载的卷是 `container` 运行时的原生卷（ext4 镜像，可 `chown`，同一时间只能挂载到一个运行中的容器）；被多个服务挂载的卷会创建为共享目录 `~/.mocker/volumes/<项目>-<卷名>/_data`，容器内不能 `chown`。早期版本创建的卷仍为目录，照常可用。
 
@@ -362,6 +368,7 @@ services:
       POSTGRES_USER: user
       POSTGRES_PASSWORD: pass
       POSTGRES_DB: myapp
+      PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
       - pgdata:/var/lib/postgresql/data
     networks:
