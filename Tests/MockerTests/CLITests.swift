@@ -87,6 +87,21 @@ struct CLITests {
         #expect(command.forceRecreate == false)
     }
 
+    @Test("Compose up refuses the flags that would report a false success", arguments: [
+        ["--exit-code-from", "test"], ["--exit-code-from=test"], ["--abort-on-container-exit"],
+    ])
+    func composeUpRefusesExitCodeFlags(flags: [String]) {
+        do {
+            _ = try ComposeUp.parse(flags + ["web"])
+            Issue.record("expected parse() to throw")
+        } catch {
+            let message = ComposeUp.message(for: error)
+            #expect(message.contains("not supported yet"))
+            #expect(message.contains(flags[0].split(separator: "=")[0]))
+            #expect(ComposeUp.exitCode(for: error) != .success)
+        }
+    }
+
     @Test("Compose up rejects --force-recreate + --no-recreate together")
     func composeUpForceAndNoRecreateConflict() throws {
         do {

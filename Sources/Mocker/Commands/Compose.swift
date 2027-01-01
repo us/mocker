@@ -171,7 +171,7 @@ struct ComposeUp: AsyncParsableCommand {
     @Flag(name: .shortAndLong, help: "Run containers in the background")
     var detach = false
 
-    @Flag(name: .customLong("abort-on-container-exit"), help: "Stops all containers if any container was stopped")
+    @Flag(name: .customLong("abort-on-container-exit"), help: "Not supported yet: up stops with an error")
     var abortOnContainerExit = false
 
     @Flag(name: .customLong("abort-on-container-failure"), help: "Stops all containers if any container exited with failure")
@@ -189,7 +189,7 @@ struct ComposeUp: AsyncParsableCommand {
     @Flag(name: .long, help: "Build images before starting containers")
     var build = false
 
-    @Option(name: .customLong("exit-code-from"), help: "Return the exit code of the selected service container")
+    @Option(name: .customLong("exit-code-from"), help: "Not supported yet: up stops with an error")
     var exitCodeFrom: String?
 
     @Flag(name: .customLong("force-recreate"), help: "Recreate containers even if configuration hasn't changed")
@@ -261,6 +261,16 @@ struct ComposeUp: AsyncParsableCommand {
     mutating func validate() throws {
         if forceRecreate && noRecreate {
             throw ValidationError("--force-recreate and --no-recreate are mutually exclusive")
+        }
+        // `up` does not watch its containers, so it would answer 0 whatever they did: a test
+        // run in CI would be green with failing tests.
+        let unsupported = (exitCodeFrom != nil ? ["--exit-code-from"] : [])
+            + (abortOnContainerExit ? ["--abort-on-container-exit"] : [])
+        guard unsupported.isEmpty else {
+            throw ValidationError("""
+                not supported yet by mocker compose up: \(unsupported.joined(separator: ", ")). \
+                It would report success even if the container failed, so nothing was started.
+                """)
         }
     }
 
