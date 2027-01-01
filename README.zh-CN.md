@@ -279,7 +279,7 @@ mocker/
 │   │   ├── Models/         # 数据类型（ContainerInfo、ImageInfo 等）
 │   │   ├── Config/         # MockerConfig（~/.mocker/ 路径）
 │   │   ├── Container/      # ContainerEngine + ContainerStore（actor）
-│   │   ├── Image/          # ImageManager + ImageStore（actor）
+│   │   ├── Image/          # ImageManager（actor）
 │   │   ├── Network/        # NetworkManager（actor）
 │   │   ├── Volume/         # VolumeManager（actor）
 │   │   └── Compose/        # ComposeFile 解析器 + ComposeOrchestrator
