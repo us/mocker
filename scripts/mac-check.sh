@@ -42,6 +42,7 @@ stop_here() { echo "FAIL  $1"; exit 1; }
 
 cleanup() {
   status=$?
+  exec >&3 2>&3 # a signal during a check finds the output going to the log
   [ -e "$WORK/gaps.yaml" ] && { main main.yaml down --volumes; gaps down --volumes; } >>"$LOG" 2>&1
   if [ -z "${ANY_RUNTIME:-}" ]; then
     left=$({ container ls -a; container volume ls; container network ls; } 2>/dev/null | grep "$PROJECT")
@@ -75,6 +76,7 @@ mark() { main main.yaml exec -T db touch /marker; }
 new_container() { main main.yaml exec -T db sh -c 'test ! -e /marker'; }
 same_container() { main main.yaml exec -T db test -e /marker; }
 
+exec 3>&1
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
