@@ -1005,14 +1005,14 @@ mocker compose up [OPTIONS] [SERVICE...]
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--detach` | `-d` | Run containers in the background |
-| `--abort-on-container-exit` | | Stops all containers if any container was stopped |
+| `--abort-on-container-exit` | | Not supported yet, `up` stops with an error |
 | `--abort-on-container-failure` | | Stops all containers if any container exited with failure |
 | `--always-recreate-deps` | | Recreate dependent containers |
 | `--attach` | | Restrict attaching to the specified services |
 | `--attach-dependencies` | | Automatically attach to log output of dependent services |
 | `--build` | | Build images before starting containers |
 | `--dry-run` | | Execute command in dry run mode |
-| `--exit-code-from` | | Return the exit code of the selected service container |
+| `--exit-code-from` | | Not supported yet, `up` stops with an error |
 | `--force-recreate` | | Recreate containers even if configuration hasn't changed |
 | `--menu` | | Enable interactive shortcuts |
 | `--no-attach` | | Do not attach to the specified services |
