@@ -1318,11 +1318,22 @@ struct ComposeRm: AsyncParsableCommand {
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
 
-        for c in targets {
-            if stopBeforeRemove { _ = try? await engine.stop(c.id) }
-            _ = try? await engine.remove(c.id, force: force)
-            print("Container \(c.name)  Removed")
+        let removable = ComposeOrchestrator.removable(targets, stopFirst: stopBeforeRemove)
+        if removable.isEmpty {
+            FileHandle.standardError.write(Data("No stopped containers\n".utf8))
         }
+        var failed = false
+        for c in removable {
+            do {
+                if c.state.isActive { _ = try await engine.stop(c.id) }
+                _ = try await engine.remove(c.id)
+                print("Container \(c.name)  Removed")
+            } catch {
+                failed = true
+                FileHandle.standardError.write(Data("Container \(c.name)  Error: \(error.localizedDescription)\n".utf8))
+            }
+        }
+        if failed { throw ExitCode.failure }
     }
 }
 

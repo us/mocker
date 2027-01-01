@@ -1263,7 +1263,7 @@ mocker compose rm [OPTIONS] [SERVICE...]
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--force` | | Don't ask to confirm removal |
+| `--force` | | Accepted; mocker never asks. Running containers stay, add `--stop` to remove them |
 | `--stop` | `-s` | Stop the containers, if required, before removing |
 | `--volumes` | `-v` | No effect: mocker does not create anonymous volumes, so there is nothing to remove. Warns rather than reporting a cleanup it did not do |
 | `--dry-run` | | Execute command in dry run mode |
