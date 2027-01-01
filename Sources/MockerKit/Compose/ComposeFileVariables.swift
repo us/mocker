@@ -38,6 +38,29 @@ struct ComposeVariables {
         return value
     }
 
+    /// `KEY:` without a value under `environment` or `build.args` takes the value of the shell or
+    /// the env file; without one there, the variable is not set.
+    func fillInherited(_ file: [String: Any]) -> [String: Any] {
+        func fill(_ value: Any?) -> Any? {
+            guard let map = value as? [String: Any] else { return value }
+            return Dictionary(uniqueKeysWithValues: map.compactMap { key, item in
+                item is NSNull ? lookup(key).map { (key, $0 as Any) } : (key, item)
+            })
+        }
+        guard let services = file["services"] as? [String: Any] else { return file }
+        var file = file
+        file["services"] = services.mapValues { item -> Any in
+            guard var service = item as? [String: Any] else { return item }
+            service["environment"] = fill(service["environment"])
+            if var build = service["build"] as? [String: Any] {
+                build["args"] = fill(build["args"])
+                service["build"] = build
+            }
+            return service
+        }
+        return file
+    }
+
     // MARK: - Text
 
     struct Problem: Error {

@@ -222,7 +222,8 @@ public struct VolumeMount: Codable, Sendable, CustomStringConvertible {
         guard parts.count >= 2 else {
             throw MockerError.invalidVolumeMount(value)
         }
-        let readOnly = parts.count > 2 && parts[2] == "ro"
+        // Docker allows several options here, such as `ro,z`.
+        let readOnly = parts.count > 2 && parts[2].split(separator: ",").contains("ro")
         return VolumeMount(source: parts[0], destination: parts[1], readOnly: readOnly)
     }
 }

@@ -155,10 +155,11 @@ public struct ComposeFile: Sendable {
 
         // Variables are filled in after the YAML is read, so a value can never change the
         // structure of the file, and a comment is never looked at.
-        guard let raw = try Yams.load(yaml: content) as? [String: Any],
-              let dict = try known.expandTree(raw) as? [String: Any] else {
+        guard let raw = try loadYAML(content) as? [String: Any],
+              let expanded = try known.expandTree(raw) as? [String: Any] else {
             throw MockerError.composeParseError("Invalid YAML structure")
         }
+        let dict = known.fillInherited(expanded)
         var own = try parse(dict)
         own.unsetVariables = known.unset
 
@@ -303,10 +304,18 @@ public struct ComposeFile: Sendable {
     /// Parse a docker-compose.yml string. `include:` is not resolved here — it needs
     /// the file's location, so it is handled by `load(from:projectDir:)`.
     public static func parse(_ yaml: String) throws -> ComposeFile {
-        guard let dict = try Yams.load(yaml: yaml) as? [String: Any] else {
+        guard let dict = try loadYAML(yaml) as? [String: Any] else {
             throw MockerError.composeParseError("Invalid YAML structure")
         }
         return try parse(dict)
+    }
+
+    /// YAML 1.1 reads `53:53` as a number of base 60 (3233). Docker keeps the text.
+    private static func loadYAML(_ yaml: String) throws -> Any? {
+        let resolver = try Resolver.default
+            .replacing(.int, with: "^(?:[-+]?0b[0-1_]+|[-+]?0o?[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+)$")
+            .replacing(.float, with: #"^(?:[-+]?(?:[0-9][0-9_]*)(?:\.[0-9_]*)?(?:[eE][-+]?[0-9]+)?|\.[0-9_]+(?:[eE][-+][0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$"#)
+        return try Yams.load(yaml: yaml, resolver)
     }
 
     private static func parse(_ dict: [String: Any]) throws -> ComposeFile {
@@ -602,7 +611,7 @@ public struct ComposeService: Sendable {
         let dependsOn = parseDependsOn(dict["depends_on"])
         let command = parseCommand(dict["command"])
         let entrypoint = parseCommand(dict["entrypoint"])
-        let labels = (dict["labels"] as? [String: String]) ?? [:]
+        let labels = parseLabels(dict["labels"])
 
         var build: ComposeBuild?
         if let buildVal = dict["build"] {
@@ -742,11 +751,13 @@ public struct ComposeService: Sendable {
         }
     }
 
-    /// Whether an existing image matches `tag` (repository suffix + tag), used to
-    /// skip rebuilds when `--build` was not requested.
+    /// Whether an existing image is the one `tag` names, used to skip rebuilds when `--build`
+    /// was not requested. The store lists `app` as `docker.io/library/app`; a bare suffix match
+    /// would take `my-app-web` for `app-web`.
     public static func imageMatches(_ info: ImageInfo, tag: String) -> Bool {
         guard let ref = try? ImageReference.parse(tag) else { return false }
-        return info.repository.hasSuffix(ref.repository) && info.tag == ref.tag
+        let prefixes = ref.registry.map { ["\($0)/"] } ?? ["", "docker.io/", "docker.io/library/"]
+        return info.tag == ref.tag && prefixes.contains { info.repository == $0 + ref.repository }
     }
 
     /// Read `volumes:` into the short form (`source:target[:ro]`) the rest of the code uses.
@@ -860,10 +871,20 @@ public struct ComposeService: Sendable {
         if let str = value as? String {
             return str.split(separator: " ").map(String.init)
         }
-        if let list = value as? [String] {
-            return list
+        // `[sleep, 3600]` holds a number: casting to [String] dropped the whole command.
+        return (value as? [Any])?.map { "\($0)" } ?? []
+    }
+
+    /// Read `labels:`, a map or a list of `key=value`. A label without a value is empty.
+    private static func parseLabels(_ value: Any?) -> [String: String] {
+        if let dict = value as? [String: Any] {
+            return dict.mapValues { $0 is NSNull ? "" : "\($0)" }
         }
-        return []
+        let pairs = (value as? [Any] ?? []).map { item -> (String, String) in
+            let parts = "\(item)".split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            return (String(parts[0]), parts.count > 1 ? String(parts[1]) : "")
+        }
+        return Dictionary(pairs) { _, last in last }
     }
 
     // MARK: - Resource limit parsing

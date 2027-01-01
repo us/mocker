@@ -148,13 +148,21 @@ struct ComposeOrchestratorTests {
         #expect(svc.resolveImageSource(projectName: "proj") == .none)
     }
 
-    @Test("imageMatches compares repository suffix and tag")
+    @Test("imageMatches takes the stored name of an image, never one that only ends the same")
     func imageMatching() {
         let img = ImageInfo(id: "abc", repository: "proj-app", tag: "latest")
         #expect(ComposeService.imageMatches(img, tag: "proj-app:latest"))
         #expect(ComposeService.imageMatches(img, tag: "proj-app"))  // implicit :latest
         #expect(!ComposeService.imageMatches(img, tag: "proj-app:v2"))
         #expect(!ComposeService.imageMatches(img, tag: "other-app:latest"))
+        #expect(!ComposeService.imageMatches(img, tag: "app:latest"))
+
+        let stored = ImageInfo(id: "abc", repository: "docker.io/library/my-app-web", tag: "latest")
+        #expect(ComposeService.imageMatches(stored, tag: "my-app-web"))
+        #expect(!ComposeService.imageMatches(stored, tag: "app-web"))
+        let other = ImageInfo(id: "abc", repository: "ghcr.io/me/app", tag: "v1")
+        #expect(ComposeService.imageMatches(other, tag: "ghcr.io/me/app:v1"))
+        #expect(!ComposeService.imageMatches(other, tag: "me/app:v1"))
     }
 
     // MARK: - Entrypoint resolution (compose `entrypoint:` support)
