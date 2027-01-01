@@ -235,6 +235,15 @@ struct ContainerEngineTests {
         #expect(attached.contains("--rm"))
     }
 
+    @Test("A generated name is never one that is taken, also when all pairs are")
+    func generatedNames() {
+        var taken: Set<String> = []
+        for _ in 0..<150 {
+            let name = ContainerEngine.generateName(taken: taken)
+            #expect(taken.insert(name).inserted)
+        }
+    }
+
     @Test("Run arguments omit -m when memory is unset")
     func testRunArgumentsOmitMemoryWhenUnset() {
         let config = ContainerConfig(image: "alpine")

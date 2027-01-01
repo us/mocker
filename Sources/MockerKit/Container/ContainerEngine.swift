@@ -78,7 +78,9 @@ public actor ContainerEngine {
 
     /// The name a new container gets, or an error when our store already has one by that name.
     private func claimName(_ containerConfig: ContainerConfig) async throws -> String {
-        let name = containerConfig.name ?? generateName()
+        guard let name = containerConfig.name else {
+            return Self.generateName(taken: Set(try await store.listAll().map(\.name)))
+        }
         if try await store.find(name) != nil {
             throw MockerError.containerAlreadyExists(name)
         }
@@ -827,10 +829,13 @@ public actor ContainerEngine {
         return (combined, status)
     }
 
-    private func generateName() -> String {
+    /// A name nobody has yet: of the 100 pairs one is soon taken, and the run would fail.
+    static func generateName(taken: Set<String>) -> String {
         let adjectives = ["brave", "calm", "eager", "fancy", "happy", "jolly", "kind", "lively", "nice", "proud"]
         let nouns = ["alpine", "bay", "cedar", "dawn", "elm", "frost", "grove", "hill", "iris", "jade"]
-        return "\(adjectives.randomElement()!)_\(nouns.randomElement()!)"
+        let pairs = adjectives.flatMap { adjective in nouns.map { "\(adjective)_\($0)" } }
+        if let free = pairs.filter({ !taken.contains($0) }).randomElement() { return free }
+        return "\(pairs[0])_\(UUID().uuidString.prefix(8).lowercased())"
     }
 }
 

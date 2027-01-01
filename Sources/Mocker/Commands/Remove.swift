@@ -23,8 +23,12 @@ struct Remove: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        for identifier in containers {
-            _ = try await engine.remove(identifier, force: force)
+        try await forEachName(containers) { identifier in
+            do {
+                _ = try await engine.remove(identifier, force: force)
+            } catch MockerError.containerNotFound where force {
+                return
+            }
             // Docker echoes back exactly what the user provided
             print(identifier)
         }

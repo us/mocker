@@ -137,14 +137,14 @@ struct NetworkList: AsyncParsableCommand {
         }
 
         if quiet {
-            for n in networks { print(noTrunc ? n.id : n.shortID) }
+            for n in networks { print(n.id) }
             return
         }
 
         if let format {
             for n in networks {
                 var output = format
-                output = output.replacingOccurrences(of: "{{.ID}}", with: noTrunc ? n.id : n.shortID)
+                output = output.replacingOccurrences(of: "{{.ID}}", with: n.id)
                 output = output.replacingOccurrences(of: "{{.Name}}", with: n.name)
                 output = output.replacingOccurrences(of: "{{.Driver}}", with: n.driver)
                 output = output.replacingOccurrences(of: "{{.Scope}}", with: "local")
@@ -154,10 +154,13 @@ struct NetworkList: AsyncParsableCommand {
         }
 
         let headers = ["Network ID", "Name", "Driver", "Scope"]
-        let rows = networks.map { n in
-            [noTrunc ? n.id : n.shortID, n.name, n.driver, "local"]
-        }
-        TableFormatter.print(headers: headers, rows: rows)
+        TableFormatter.print(headers: headers, rows: networks.map(Self.row))
+    }
+
+    /// The ID is whole with and without `--no-trunc`: it is the network's name, and no command
+    /// finds a network by the first 12 letters of it.
+    static func row(_ network: NetworkInfo) -> [String] {
+        [network.id, network.name, network.driver, "local"]
     }
 }
 
