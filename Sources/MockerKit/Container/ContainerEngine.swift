@@ -827,11 +827,6 @@ public actor ContainerEngine {
         return (combined, status)
     }
 
-    private func generateID() -> String {
-        let bytes = (0..<32).map { _ in UInt8.random(in: 0...255) }
-        return bytes.map { String(format: "%02x", $0) }.joined()
-    }
-
     private func generateName() -> String {
         let adjectives = ["brave", "calm", "eager", "fancy", "happy", "jolly", "kind", "lively", "nice", "proud"]
         let nouns = ["alpine", "bay", "cedar", "dawn", "elm", "frost", "grove", "hill", "iris", "jade"]
