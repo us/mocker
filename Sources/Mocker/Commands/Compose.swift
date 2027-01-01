@@ -114,6 +114,9 @@ struct ComposeOptions: ParsableArguments {
             }
         }
 
+        for name in composeFile.unsetVariables.sorted() {
+            FileHandle.standardError.write(Data("WARNING: the variable \(name) is not set, an empty text is used\n".utf8))
+        }
         return (composeFile, project, projectDir)
     }
 }
@@ -1385,13 +1388,14 @@ struct ComposeConfig: AsyncParsableCommand {
     /// Must be applied to the entire scalar: quoting only the tail of `KEY=value` still
     /// leaves the `#` outside the quotes and the rest of the line commented out.
     static func yamlScalar(_ value: String) -> String {
-        let needsQuoting = value.contains("#") || value.contains(":")
+        let needsQuoting = value.contains("#") || value.contains(":") || value.contains("\n")
             || value != value.trimmingCharacters(in: .whitespaces)
             || value.isEmpty
         guard needsQuoting else { return value }
         let escaped = value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
         return "\"\(escaped)\""
     }
 
@@ -1444,7 +1448,8 @@ struct ComposeConfig: AsyncParsableCommand {
                 }
             }
         }
-        return lines.joined(separator: "\n")
+        // The output is a Compose file again, where a plain `$` is written `$$`.
+        return lines.joined(separator: "\n").replacingOccurrences(of: "$", with: "$$")
     }
 }
 

@@ -9,6 +9,8 @@ public struct ComposeFile: Sendable {
     public var volumes: [String: ComposeVolume]
     /// Top-level `name:` key — one of the project-name sources (see `resolveProjectName`).
     public var name: String?
+    /// Variables the file uses that have neither a value nor a default; they became empty text.
+    public private(set) var unsetVariables: Set<String> = []
     /// Set by `filtering(services:)`, so a subset (`up web`) still knows which volumes the
     /// whole project shares.
     private var projectSharedVolumes: Set<String>?
@@ -128,8 +130,9 @@ public struct ComposeFile: Sendable {
     /// Parse one compose file and recursively resolve its `include:` entries.
     ///
     /// - `fileDir`: directory of the file being parsed; `include` paths resolve against it.
-    /// - `envFiles`: env files driving `${VAR}` interpolation for *this* file only —
+    /// - `envFiles`: env files driving `${VAR}` interpolation for this file and what it includes;
     ///   an include's env never leaks into its parent or siblings.
+    /// - `variables`: values that win over `envFiles`.
     /// - `visited`: canonical paths on the current include chain, for cycle detection.
     private static func parseFile(
         content: String,
@@ -143,18 +146,21 @@ public struct ComposeFile: Sendable {
             throw MockerError.composeParseError("include: nesting deeper than \(maxIncludeDepth) levels")
         }
 
-        var dotEnv: [String: String] = [:]
+        // Env files are the weakest, then the shell, then whatever the caller resolved.
+        var known = ComposeVariables(
+            fixed: ProcessInfo.processInfo.environment.merging(variables) { _, new in new })
         for file in envFiles {
-            dotEnv.merge(loadDotEnv(from: file)) { _, new in new }
+            try loadDotEnv(from: file, into: &known)
         }
 
-
-        // Substitute ${VAR:-default} and $VAR patterns before YAML parsing
-        let substituted = substituteVariables(in: content, dotEnv: dotEnv, resolved: variables)
-        guard let dict = try Yams.load(yaml: substituted) as? [String: Any] else {
+        // Variables are filled in after the YAML is read, so a value can never change the
+        // structure of the file, and a comment is never looked at.
+        guard let raw = try Yams.load(yaml: content) as? [String: Any],
+              let dict = try known.expandTree(raw) as? [String: Any] else {
             throw MockerError.composeParseError("Invalid YAML structure")
         }
-        let own = try parse(dict)
+        var own = try parse(dict)
+        own.unsetVariables = known.unset
 
         guard let includes = try parseIncludes(dict["include"]), !includes.isEmpty else {
             return own
@@ -185,7 +191,7 @@ public struct ComposeFile: Sendable {
                     content: body,
                     fileDir: url.deletingLastPathComponent(),
                     envFiles: entryEnvFiles,
-                    variables: variables,
+                    variables: known.all,
                     visited: visited.union([canonical]),
                     depth: depth + 1
                 )
@@ -288,60 +294,10 @@ public struct ComposeFile: Sendable {
         return dir.appendingPathComponent(source).standardized.path + ":" + String(parts[1])
     }
 
-    /// Load key=value pairs from a .env file.
-    private static func loadDotEnv(from path: String) -> [String: String] {
-        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return [:] }
-        var env: [String: String] = [:]
-        for line in content.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { continue }
-            let parts = trimmed.split(separator: "=", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            let key = String(parts[0]).trimmingCharacters(in: .whitespaces)
-            var value = String(parts[1]).trimmingCharacters(in: .whitespaces)
-            // Strip surrounding quotes
-            if (value.hasPrefix("\"") && value.hasSuffix("\"")) ||
-               (value.hasPrefix("'") && value.hasSuffix("'")) {
-                value = String(value.dropFirst().dropLast())
-            }
-            env[key] = value
-        }
-        return env
-    }
-
-    /// Substitute ${VAR}, ${VAR:-default}, and $VAR patterns using env + dotEnv.
-    /// - Parameter resolved: values the caller worked out itself (the project name), which
-    ///   outrank both `.env` and the environment because they are the effective values.
-    private static func substituteVariables(
-        in yaml: String,
-        dotEnv: [String: String],
-        resolved: [String: String] = [:]
-    ) -> String {
-        let processEnv = ProcessInfo.processInfo.environment
-        // .env is the weakest, then the shell, then whatever the caller resolved.
-        let env = dotEnv
-            .merging(processEnv) { _, new in new }
-            .merging(resolved) { _, new in new }
-
-        var result = yaml
-        // Match ${VAR:-default}, ${VAR-default}, ${VAR}
-        let pattern = #"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::?-([^}]*))?\}"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return result }
-
-        // Process from end to start to preserve offsets
-        let ns = result as NSString
-        let matches = regex.matches(in: result, range: NSRange(result.startIndex..., in: result))
-        for match in matches.reversed() {
-            guard let range = Range(match.range, in: result) else { continue }
-            let varName = match.numberOfRanges > 1 && match.range(at: 1).location != NSNotFound
-                ? ns.substring(with: match.range(at: 1)) : ""
-            let defaultVal = match.numberOfRanges > 2 && match.range(at: 2).location != NSNotFound
-                ? ns.substring(with: match.range(at: 2)) : nil
-
-            let resolved = env[varName] ?? defaultVal ?? ""
-            result.replaceSubrange(range, with: resolved)
-        }
-        return result
+    /// Read an env file; one that does not exist defines nothing.
+    private static func loadDotEnv(from path: String, into variables: inout ComposeVariables) throws {
+        guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        try variables.read(envFile: content)
     }
 
     /// Parse a docker-compose.yml string. `include:` is not resolved here — it needs
@@ -360,8 +316,23 @@ public struct ComposeFile: Sendable {
 
         return ComposeFile(
             services: services, networks: networks, volumes: volumes,
-            name: dict["name"] as? String
+            name: text(dict["name"])
         )
+    }
+
+    /// A text that is there and not empty: an empty variable means the field is not set.
+    static func text(_ value: Any?) -> String? {
+        (value as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// A YAML boolean, or the text a variable left in its place.
+    static func bool(_ value: Any?) -> Bool? {
+        if let bool = value as? Bool { return bool }
+        switch (value as? String)?.lowercased() {
+        case "true", "yes", "on": return true
+        case "false", "no", "off": return false
+        default: return nil
+        }
     }
 
     private static func parseServices(_ dict: [String: Any]) throws -> [String: ComposeService] {
@@ -380,12 +351,12 @@ public struct ComposeFile: Sendable {
             // `external` is either a bool or, in the legacy long form, a mapping
             // (`external: {name: shared}`) — both mean "not owned by this project".
             let externalDict = netDict["external"] as? [String: Any]
-            let external = netDict["external"] as? Bool ?? (netDict["external"] != nil)
+            let external = bool(netDict["external"]) ?? (netDict["external"] != nil)
             networks[name] = ComposeNetwork(
                 name: name,
-                driver: netDict["driver"] as? String ?? "bridge",
+                driver: text(netDict["driver"]) ?? "bridge",
                 external: external,
-                customName: netDict["name"] as? String ?? externalDict?["name"] as? String
+                customName: text(netDict["name"]) ?? text(externalDict?["name"])
             )
         }
         return networks
@@ -398,12 +369,12 @@ public struct ComposeFile: Sendable {
             // `external` is either a bool or, in the legacy long form, a mapping
             // (`external: {name: shared}`) — both mean "not owned by this project".
             let externalDict = volDict["external"] as? [String: Any]
-            let external = volDict["external"] as? Bool ?? (volDict["external"] != nil)
+            let external = bool(volDict["external"]) ?? (volDict["external"] != nil)
             volumes[name] = ComposeVolume(
                 name: name,
-                driver: volDict["driver"] as? String ?? "local",
+                driver: text(volDict["driver"]) ?? "local",
                 external: external,
-                customName: volDict["name"] as? String ?? externalDict?["name"] as? String
+                customName: text(volDict["name"]) ?? text(externalDict?["name"])
             )
         }
         return volumes
@@ -525,6 +496,7 @@ public struct ComposeFile: Sendable {
             result.networks.merge(overlay.networks) { _, new in new }
             result.volumes.merge(overlay.volumes) { _, new in new }
             result.name = overlay.name ?? result.name
+            result.unsetVariables.formUnion(overlay.unsetVariables)
         }
         return result
     }
@@ -538,10 +510,13 @@ public struct ComposeFile: Sendable {
         projectDir: URL,
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String {
+        // An env file that cannot be read stops the command when the Compose file is loaded.
+        var known = ComposeVariables(fixed: environment)
+        try? loadDotEnv(from: projectDir.appendingPathComponent(".env").path, into: &known)
         let candidates = [
             explicit,
             environment["COMPOSE_PROJECT_NAME"],
-            loadDotEnv(from: projectDir.appendingPathComponent(".env").path)["COMPOSE_PROJECT_NAME"],
+            known.fromFiles["COMPOSE_PROJECT_NAME"],
             composeFileName,
             projectDir.lastPathComponent,
         ]
@@ -632,12 +607,12 @@ public struct ComposeService: Sendable {
         var build: ComposeBuild?
         if let buildVal = dict["build"] {
             if let buildStr = buildVal as? String {
-                build = ComposeBuild(context: buildStr)
+                build = ComposeBuild(context: buildStr.isEmpty ? "." : buildStr)
             } else if let buildDict = buildVal as? [String: Any] {
                 build = ComposeBuild(
-                    context: buildDict["context"] as? String ?? ".",
-                    dockerfile: buildDict["dockerfile"] as? String,
-                    target: buildDict["target"] as? String,
+                    context: ComposeFile.text(buildDict["context"]) ?? ".",
+                    dockerfile: ComposeFile.text(buildDict["dockerfile"]),
+                    target: ComposeFile.text(buildDict["target"]),
                     args: parseBuildArgs(buildDict["args"])
                 )
             }
@@ -660,12 +635,12 @@ public struct ComposeService: Sendable {
         let restartPolicyWindow: String?
         if let rp = restartPolicy {
             // A restart_policy without a `condition` still honors the legacy `restart` field.
-            restartValue = rp.condition.map { mapRestartCondition($0) } ?? (dict["restart"] as? String)
+            restartValue = rp.condition.map { mapRestartCondition($0) } ?? (ComposeFile.text(dict["restart"]))
             restartPolicyDelay = rp.delay
             restartPolicyMaxAttempts = rp.maxAttempts
             restartPolicyWindow = rp.window
         } else {
-            restartValue = dict["restart"] as? String
+            restartValue = ComposeFile.text(dict["restart"])
             restartPolicyDelay = nil
             restartPolicyMaxAttempts = nil
             restartPolicyWindow = nil
@@ -673,7 +648,7 @@ public struct ComposeService: Sendable {
 
         var service = ComposeService(
             name: name,
-            image: dict["image"] as? String,
+            image: ComposeFile.text(dict["image"]),
             build: build,
             command: command,
             entrypoint: entrypoint,
@@ -684,9 +659,9 @@ public struct ComposeService: Sendable {
             dependsOn: dependsOn,
             restart: restartValue,
             labels: labels,
-            hostname: dict["hostname"] as? String,
-            workingDir: dict["working_dir"] as? String,
-            platform: dict["platform"] as? String,
+            hostname: ComposeFile.text(dict["hostname"]),
+            workingDir: ComposeFile.text(dict["working_dir"]),
+            platform: ComposeFile.text(dict["platform"]),
             memLimit: memLimit,
             cpus: cpus,
             memReservation: memReservation,
@@ -786,7 +761,7 @@ public struct ComposeService: Sendable {
         for entry in value as? [Any] ?? [] {
             guard let dict = entry as? [String: Any] else {
                 let spec = "\(entry)"
-                if spec.hasPrefix(":") {
+                if spec.isEmpty || spec.hasPrefix(":") {
                     errors.append("volume \(spec) has no source, is a variable empty?")
                 } else if spec.contains(":") {
                     specs.append(spec)
@@ -806,7 +781,7 @@ public struct ComposeService: Sendable {
                 errors.append("volume \(target) has a colon in its source or target, which is not supported")
                 continue
             }
-            let mode = dict["read_only"] as? Bool == true ? ":ro" : ""
+            let mode = ComposeFile.bool(dict["read_only"]) == true ? ":ro" : ""
             switch dict["type"] as? String {
             case "volume":
                 if (dict["volume"] as? [String: Any])?["subpath"] != nil {
@@ -896,7 +871,7 @@ public struct ComposeService: Sendable {
     /// Extract a string value from a YAML node (string or number).
     private static func parseStringValue(_ value: Any?) -> String? {
         guard let value else { return nil }
-        if let str = value as? String { return str }
+        if let str = value as? String { return str.isEmpty ? nil : str }
         if let num = value as? Int { return String(num) }
         if let num = value as? Double { return String(num) }
         return nil
@@ -929,10 +904,10 @@ public struct ComposeService: Sendable {
         guard let deploy = deployValue as? [String: Any],
               let rp = deploy["restart_policy"] as? [String: Any] else { return nil }
         return RestartPolicyConfig(
-            condition: rp["condition"] as? String,
-            delay: rp["delay"] as? String,
-            maxAttempts: rp["max_attempts"] as? Int,
-            window: rp["window"] as? String
+            condition: ComposeFile.text(rp["condition"]),
+            delay: ComposeFile.text(rp["delay"]),
+            maxAttempts: ComposeService.parseIntValue(rp["max_attempts"]),
+            window: ComposeFile.text(rp["window"])
         )
     }
 

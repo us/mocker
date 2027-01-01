@@ -52,7 +52,7 @@ include:
 Relative paths inside an included file resolve against that entry's
 `project_directory`, which defaults to the directory of the included file. Each
 included file interpolates variables from its own `env_file` (default: `.env`
-beside it). The including file's own definitions win over anything it includes.
+beside it) and from the env of the file that includes it, which wins. The including file's own definitions win over anything it includes.
 
 ---
 
@@ -120,6 +120,20 @@ environment:
 
 Mocker loads `.env` from the project directory (`--project-directory`, otherwise the
 directory of the first `-f` file). Shell environment takes priority over `.env`.
+
+The rules are those of `docker compose`:
+
+| Form | Result |
+|---|---|
+| `$NAME`, `${NAME}` | the value; if it is not set, an empty text and a warning |
+| `${NAME:-text}`, `${NAME-text}` | `text` if `NAME` is missing (with `:` also if it is empty) |
+| `${NAME:?message}`, `${NAME?message}` | the command stops with `message` if `NAME` is missing |
+| `${NAME:+text}`, `${NAME+text}` | `text` if `NAME` has a value, else nothing |
+| `$$` | a plain `$` |
+
+Defaults can hold other variables: `${A:-${B}}`. Variables work in values, not in keys, and a
+value never changes the structure of the file. In `.env`, put single quotes around a value
+that holds a plain `$`.
 
 ---
 

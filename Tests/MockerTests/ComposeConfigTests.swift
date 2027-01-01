@@ -80,6 +80,19 @@ struct ComposeConfigTests {
         #expect(!output.contains("name: default"))
     }
 
+    @Test("compose config prints a plain $ so that the output can be loaded again")
+    func composeConfigEscapesDollar() throws {
+        let yaml = "services:\n  app:\n    image: nginx\n    environment:\n      - CHECK=pg_isready -U $${DB_USER}\n      - \"KEY=one\\ntwo\"\n"
+        let dir = FileManager.default.temporaryDirectory
+        let composeFile = try ComposeFile.load(content: yaml, projectDir: dir)
+        #expect(composeFile.services["app"]?.environment["CHECK"] == "pg_isready -U ${DB_USER}")
+
+        let output = ComposeConfig.renderConfig(composeFile: composeFile, projectName: "proj")
+        #expect(output.contains("CHECK=pg_isready -U $${DB_USER}"))
+        let again = try ComposeFile.load(content: output, projectDir: dir)
+        #expect(again.services["app"]?.environment == composeFile.services["app"]?.environment)
+    }
+
     @Test("Service selection matches the exact service, not a name substring")
     func serviceSelectionIsExact() {
         let web = ContainerInfo(
