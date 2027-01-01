@@ -2,7 +2,7 @@ import ArgumentParser
 import Foundation
 import MockerKit
 
-struct Build: AsyncParsableCommand {
+struct Build: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         abstract: "Build an image from a Dockerfile"
     )
@@ -120,7 +120,36 @@ struct Build: AsyncParsableCommand {
     @Option(name: .long, parsing: .singleValue, help: "Ulimit options")
     var ulimit: [String] = []
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if pull { ignored.append("--pull") }
+        if network != nil { ignored.append("--network") }
+        if !addHost.isEmpty { ignored.append("--add-host") }
+        if allow != nil { ignored.append("--allow") }
+        if !annotation.isEmpty { ignored.append("--annotation") }
+        if !attest.isEmpty { ignored.append("--attest") }
+        if !buildContext.isEmpty { ignored.append("--build-context") }
+        if !cacheFrom.isEmpty { ignored.append("--cache-from") }
+        if !cacheTo.isEmpty { ignored.append("--cache-to") }
+        if call != nil { ignored.append("--call") }
+        if cgroupParent != nil { ignored.append("--cgroup-parent") }
+        if check { ignored.append("--check") }
+        if iidfile != nil { ignored.append("--iidfile") }
+        if metadataFile != nil { ignored.append("--metadata-file") }
+        if !noCacheFilter.isEmpty { ignored.append("--no-cache-filter") }
+        if policy != nil { ignored.append("--policy") }
+        if provenance != nil && provenance != "false" { ignored.append("--provenance") }
+        if push { ignored.append("--push") }
+        if sbom != nil && sbom != "false" { ignored.append("--sbom") }
+        if !secret.isEmpty { ignored.append("--secret") }
+        if shmSize != nil { ignored.append("--shm-size") }
+        if !ssh.isEmpty { ignored.append("--ssh") }
+        if !ulimit.isEmpty { ignored.append("--ulimit") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let config = MockerConfig()
         try config.ensureDirectories()
         let manager = try ImageManager(config: config)

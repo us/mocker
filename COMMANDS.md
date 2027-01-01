@@ -163,6 +163,8 @@ mocker run [OPTIONS] IMAGE [COMMAND...]
 | `--volume-driver` | | Optional volume driver for the container |
 | `--volumes-from` | | Mount volumes from the specified container(s) |
 
+Accepted for compatibility, without effect; mocker names them in a warning (`--hostname` only if it differs from `--name`): `--annotation`, `--attach`, `--blkio-weight`, `--blkio-weight-device`, `--cap-add`, `--cap-drop`, `--cgroup-parent`, `--cgroupns`, `--cpu-period`, `--cpu-quota`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--device`, `--device-cgroup-rule`, `--device-read-bps`, `--device-read-iops`, `--device-write-bps`, `--device-write-iops`, `--domainname`, `--gpus`, `--group-add`, `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--hostname`, `--init`, `--ip`, `--ip6`, `--ipc`, `--isolation`, `--label-file`, `--link`, `--link-local-ip`, `--log-driver`, `--log-opt`, `--mac-address`, `--memory-reservation`, `--memory-swap`, `--memory-swappiness`, `--mount`, `--network-alias`, `--no-healthcheck`, `--oom-kill-disable`, `--oom-score-adj`, `--pid`, `--pids-limit`, `--privileged`, `--publish-all`, `--pull`, `--read-only`, `--restart`, `--runtime`, `--security-opt`, `--shm-size`, `--stop-signal`, `--stop-timeout`, `--storage-opt`, `--sysctl`, `--ulimit`, `--use-api-socket`, `--userns`, `--uts`, `--volume-driver`, `--volumes-from`.
+
 ### `mocker create` [unsupported]
 
 Create a new container (without starting it). Same flags as `run` except no `--detach-keys` or `--sig-proxy`.
@@ -522,6 +524,8 @@ mocker build [OPTIONS] PATH
 | `--ssh` | | SSH agent socket or keys to expose to the build |
 | `--ulimit` | | Ulimit options |
 
+Accepted for compatibility, without effect; mocker names them in a warning: `--add-host`, `--allow`, `--annotation`, `--attest`, `--build-context`, `--cache-from`, `--cache-to`, `--call`, `--cgroup-parent`, `--check`, `--iidfile`, `--metadata-file`, `--network`, `--no-cache-filter`, `--policy`, `--provenance`, `--pull`, `--push`, `--sbom`, `--secret`, `--shm-size`, `--ssh`, `--ulimit`.
+
 ### `mocker images`
 
 List images. `SIZE` and `CREATED` are read from each image's manifest and config, and
@@ -746,6 +750,8 @@ mocker network create [OPTIONS] NAME
 | `--label` | | Set metadata on a network |
 | `--opt` | `-o` | Set driver specific options |
 | `--scope` | | Control the network's scope |
+
+Accepted for compatibility, without effect; mocker names them in a warning: `--aux-address`, `--config-from`, `--config-only`, `--ingress`, `--internal`, `--ip-range`, `--ipam-driver`, `--ipam-opt`, `--ipv6`, `--label`, `--opt`, `--scope`.
 
 ### `mocker network ls`
 
@@ -1035,6 +1041,8 @@ mocker compose up [OPTIONS] [SERVICE...]
 | `--watch` | | Watch source code and rebuild/refresh containers |
 | `--yes` | `-y` | Assume yes to all prompts |
 
+Accepted for compatibility, without effect; mocker names them in a warning: `--always-recreate-deps`, `--no-deps`, `--no-start`, `--pull`, `--remove-orphans`, `--renew-anon-volumes`, `--scale`, `--timeout`, `--wait`, `--wait-timeout`, `--watch`.
+
 ### `mocker compose down`
 
 Stop and remove containers, networks.
@@ -1050,6 +1058,8 @@ mocker compose down [OPTIONS]
 | `--timeout` | `-t` | Timeout in seconds for stopping containers (default: 10) |
 | `--dry-run` | | Execute command in dry run mode |
 | `--rmi` | | Remove images used by services (all\|local) |
+
+Accepted for compatibility, without effect; mocker names them in a warning: `--remove-orphans`.
 
 ### `mocker compose ps`
 
@@ -1208,6 +1218,8 @@ mocker compose run [OPTIONS] SERVICE [COMMAND...]
 | `--use-aliases` | | Use the service's network aliases |
 | `--publish-all` | `-P` | Publish all exposed ports to random host ports |
 
+Accepted for compatibility, without effect; mocker names them in a warning: `--build`, `--cap-add`, `--cap-drop`, `--env-from-file`, `--label`, `--name`, `--publish`, `--publish-all`, `--pull`, `--remove-orphans`, `--service-ports`, `--use-aliases`, `--user`, `--volume`.
+
 ### `mocker compose stop`
 
 ```
@@ -1301,6 +1313,8 @@ mocker compose config [OPTIONS]
 | `--resolve-image-digests` | | Pin image tags to digests |
 | `--variables` | | Print the variable names, one per line |
 
+Accepted for compatibility, without effect; mocker names them in a warning: `--environment`, `--format`, `--hash`, `--images`, `--lock-image-digests`, `--models`, `--networks`, `--no-env-resolution`, `--no-interpolate`, `--no-normalize`, `--no-path-resolution`, `--output`, `--profiles`, `--resolve-image-digests`, `--variables`.
+
 ### `mocker compose create`
 
 Create containers for a service.
@@ -1321,6 +1335,8 @@ mocker compose create [OPTIONS] [SERVICE...]
 | `--remove-orphans` | | Remove containers for services not in Compose file |
 | `--scale` | | Scale SERVICE to NUM instances |
 | `--yes` | `-y` | Assume yes to all prompts |
+
+Accepted for compatibility, without effect; mocker names them in a warning: `--pull`, `--remove-orphans`, `--scale`.
 
 ### `mocker compose images`
 
