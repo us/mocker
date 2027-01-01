@@ -444,16 +444,8 @@ public actor ComposeOrchestrator {
             composeFile, shared: Self.sharedVolumes(composeFile: composeFile, projectName: projectName))
 
         var events: [ComposeEvent] = []
-        let containers = try await ps()
-        let targets: [ContainerInfo]
-
-        if let service {
-            // Exact service match: a `hasPrefix` here also restarted `web2`/`webhook`
-            // when asked for `web`, and restart stops and REMOVES what it selects.
-            targets = containers.filter { Self.belongs($0, to: service, projectName: projectName) }
-        } else {
-            targets = containers
-        }
+        let targets = Self.restartTargets(
+            try await ps(), services: service.map { [$0] } ?? Array(composeFile.services.keys), projectName: projectName)
 
         // Stop and remove targets
         for container in targets {
@@ -482,6 +474,23 @@ public actor ComposeOrchestrator {
         await injectServiceHostnames(restarted)
 
         return events
+    }
+
+    /// The containers `restart` may stop and REMOVE: only those it creates again. A container of
+    /// the project whose service is in another file, or no longer in this one, would be lost.
+    /// Exact service match: a `hasPrefix` here also restarted `web2` when asked for `web`.
+    static func restartTargets(
+        _ containers: [ContainerInfo], services: [String], projectName: String
+    ) -> [ContainerInfo] {
+        containers.filter { container in
+            services.contains { belongs(container, to: $0, projectName: projectName) }
+        }
+    }
+
+    /// The containers `compose rm` removes. Only `--stop` covers running ones; as in Docker,
+    /// `--force` skips a question and never takes a running container down.
+    public static func removable(_ containers: [ContainerInfo], stopFirst: Bool) -> [ContainerInfo] {
+        stopFirst ? containers : containers.filter { !$0.state.isActive }
     }
 
     // MARK: - Private
