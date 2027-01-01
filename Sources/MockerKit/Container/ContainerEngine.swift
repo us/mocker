@@ -85,12 +85,12 @@ public actor ContainerEngine {
         }
         guard let name = containerConfig.name else {
             var taken = Set(try await store.listAll().map(\.name))
-            var name = Self.generateName(taken: taken)
-            while await runtimeHas(name) {
+            for _ in 0..<20 {
+                let name = Self.generateName(taken: taken)
+                guard await runtimeHas(name) else { return name }
                 taken.insert(name)
-                name = Self.generateName(taken: taken)
             }
-            return name
+            throw MockerError.operationFailed("no free container name found, give one with --name")
         }
         if try await store.find(name) != nil { throw MockerError.containerAlreadyExists(name) }
         if await runtimeHas(name) { throw MockerError.containerAlreadyExists(name) }
