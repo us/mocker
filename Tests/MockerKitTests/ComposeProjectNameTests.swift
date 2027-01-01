@@ -22,7 +22,7 @@ struct ComposeProjectNameTests {
             .file(".env", "COMPOSE_PROJECT_NAME=fromdotenv\n"),
         ])
 
-        let resolved = ComposeFile.resolveProjectName(
+        let resolved = try ComposeFile.resolveProjectName(
             explicit: "flag",
             composeFileName: "fromfile",
             projectDir: root,
@@ -38,7 +38,7 @@ struct ComposeProjectNameTests {
             .file(".env", "COMPOSE_PROJECT_NAME=fromdotenv\n"),
         ])
 
-        let resolved = ComposeFile.resolveProjectName(
+        let resolved = try ComposeFile.resolveProjectName(
             explicit: nil,
             composeFileName: "fromfile",
             projectDir: root,
@@ -54,7 +54,7 @@ struct ComposeProjectNameTests {
             .file(".env", "COMPOSE_PROJECT_NAME=fromdotenv\n"),
         ])
 
-        let resolved = ComposeFile.resolveProjectName(
+        let resolved = try ComposeFile.resolveProjectName(
             explicit: nil,
             composeFileName: "fromfile",
             projectDir: root,
@@ -68,7 +68,7 @@ struct ComposeProjectNameTests {
     func composeNameBeatsDirectory() throws {
         let root = try ComposeTestHelpers.makeProjectDir()
 
-        let resolved = ComposeFile.resolveProjectName(
+        let resolved = try ComposeFile.resolveProjectName(
             explicit: nil,
             composeFileName: "fromfile",
             projectDir: root,
@@ -84,7 +84,7 @@ struct ComposeProjectNameTests {
             .appendingPathComponent("My Project")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
-        let resolved = ComposeFile.resolveProjectName(
+        let resolved = try ComposeFile.resolveProjectName(
             explicit: nil,
             composeFileName: nil,
             projectDir: root,
@@ -103,7 +103,31 @@ struct ComposeProjectNameTests {
         #expect(ComposeFile.normalizeProjectName(input) == expected)
     }
 
-    @Test("A name with nothing usable falls back to a placeholder")
+    @Test("A folder that gives no name stops the command and says how to give one", arguments: ["Проекты", "项目", "..."])
+    func directoryWithoutName(folder: String) throws {
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true).appendingPathComponent(folder)
+        do {
+            _ = try ComposeFile.resolveProjectName(explicit: nil, projectDir: root, environment: [:])
+            Issue.record("expected an error")
+        } catch {
+            for way in ["--project-name", "COMPOSE_PROJECT_NAME", "name:"] {
+                #expect(error.localizedDescription.contains(way))
+            }
+        }
+        #expect(try ComposeFile.resolveProjectName(explicit: "shop", projectDir: root, environment: [:]) == "shop")
+        #expect(try ComposeFile.resolveProjectName(
+            explicit: nil, projectDir: root, environment: ["COMPOSE_PROJECT_NAME": "shop"]) == "shop")
+        #expect(try ComposeFile.resolveProjectName(
+            explicit: nil, composeFileName: "shop", projectDir: root, environment: [:]) == "shop")
+    }
+
+    @Test("A folder that is really called default keeps its name")
+    func directoryNamedDefault() throws {
+        let root = URL(fileURLWithPath: "/tmp/default", isDirectory: true)
+        #expect(try ComposeFile.resolveProjectName(explicit: nil, projectDir: root, environment: [:]) == "default")
+    }
+
+    @Test("A given name with nothing usable falls back to a placeholder")
     func normalizationEmpty() throws {
         #expect(ComposeFile.normalizeProjectName("...") == "default")
     }

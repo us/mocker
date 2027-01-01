@@ -98,10 +98,11 @@ struct ComposeOptions: ParsableArguments {
             return ComposeFile.merge(loaded)
         }
 
-        var project = ComposeFile.resolveProjectName(explicit: projectName, projectDir: projectDir)
+        // The folder may give no name while the file does: only the second look decides.
+        var project = (try? ComposeFile.resolveProjectName(explicit: projectName, projectDir: projectDir)) ?? "default"
         var composeFile = try parse(withProjectName: project)
 
-        let resolved = ComposeFile.resolveProjectName(
+        let resolved = try ComposeFile.resolveProjectName(
             explicit: projectName,
             composeFileName: composeFile.name,
             projectDir: projectDir

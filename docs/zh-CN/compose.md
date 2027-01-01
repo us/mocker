@@ -324,6 +324,8 @@ mocker compose down
 
 解析结果会转为小写，`[a-z0-9_-]` 之外的字符会替换为连字符。`mocker compose config`
 会打印解析后的项目名，文件中也可以用 `${COMPOSE_PROJECT_NAME}` 读回该值。
+如果目录名不含任何 a 到 z 的字母或数字，mocker 会像 Docker 一样报错并停止，请用上面的其他方式指定项目名。
+旧版本在这种情况下使用 `default`，用 `-p default` 仍可访问当时启动的容器。
 
 ```bash
 # 文件位于 /home/user/myapp/docker-compose.yml

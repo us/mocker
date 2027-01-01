@@ -55,15 +55,19 @@ public struct ComposeFile: Sendable {
     /// `[a-z0-9_-]`, and starting with an alphanumeric — the character set Docker
     /// Compose enforces. Anything else becomes a dash.
     public static func normalizeProjectName(_ s: String) -> String {
+        // A given name of only invalid characters leaves nothing to work with; keep the
+        // placeholder rather than emitting resource names starting with `-`.
+        usableProjectName(s) ?? "default"
+    }
+
+    private static func usableProjectName(_ s: String) -> String? {
         var chars = s.lowercased().map { ch -> Character in
             ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-") ? ch : "-"
         }
         while let first = chars.first, !(first.isLetter || first.isNumber) {
             chars.removeFirst()
         }
-        // A name of only invalid characters leaves nothing to work with; keep the
-        // previous placeholder rather than emitting resource names starting with `-`.
-        return chars.isEmpty ? "default" : String(chars)
+        return chars.isEmpty ? nil : String(chars)
     }
 
     /// Return the path of the first default compose file found in `directory`.
@@ -513,12 +517,14 @@ public struct ComposeFile: Sendable {
     /// Resolve the effective Compose project name, matching upstream precedence:
     /// `-p` flag → `COMPOSE_PROJECT_NAME` in the environment → `COMPOSE_PROJECT_NAME`
     /// in `projectDir/.env` → top-level `name:` in the compose file → directory basename.
+    /// A directory that gives no name is an error, as in Docker: with one placeholder for all
+    /// of them, `down` in one removed the containers of another.
     public static func resolveProjectName(
         explicit: String?,
         composeFileName: String? = nil,
         projectDir: URL,
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> String {
+    ) throws -> String {
         // An env file that cannot be read stops the command when the Compose file is loaded.
         var known = ComposeVariables(fixed: environment)
         try? loadDotEnv(from: projectDir.appendingPathComponent(".env").path, into: &known)
@@ -527,10 +533,18 @@ public struct ComposeFile: Sendable {
             environment["COMPOSE_PROJECT_NAME"],
             known.fromFiles["COMPOSE_PROJECT_NAME"],
             composeFileName,
-            projectDir.lastPathComponent,
         ]
-        let resolved = candidates.compactMap { $0 }.first { !$0.isEmpty } ?? projectDir.lastPathComponent
-        return normalizeProjectName(resolved)
+        if let given = candidates.compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            return normalizeProjectName(given)
+        }
+        guard let name = usableProjectName(projectDir.lastPathComponent) else {
+            throw MockerError.operationFailed("""
+                no project name can be made from the folder "\(projectDir.lastPathComponent)": it has no letter a to z \
+                and no digit. Give one with --project-name, COMPOSE_PROJECT_NAME or `name:` in the Compose file. \
+                What was started here before is in the project "default".
+                """)
+        }
+        return name
     }
 }
 
