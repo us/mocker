@@ -127,6 +127,10 @@ services:
         source: ./html
         target: /usr/share/nginx/html
         read_only: true
+  # Its image does not run as root.
+  app:
+    image: nginxinc/nginx-unprivileged:alpine
+    depends_on: [db]
 volumes:
   data:
 YAML
@@ -166,6 +170,8 @@ check "Redis answers" retry 30 redis_answers
 check "the published port serves the mounted folder" \
   retry 30 sh -c "curl -fsS --max-time 5 http://127.0.0.1:$PORT/ | grep -q '$PROJECT'"
 check "web finds db by name" retry 15 main main.yaml exec -T web getent hosts db
+check "a service that does not run as root finds db by name" \
+  retry 15 main main.yaml exec -T app getent hosts db
 
 write_row() { sql "create table kept(note text)" && sql "insert into kept values ('hello')" && mark; }
 check "a row is written" write_row

@@ -506,26 +506,37 @@ public actor ComposeOrchestrator {
             }
             guard !hostsContent.isEmpty else { continue }
 
-            // Use tee -a to append to /etc/hosts without shell interpolation
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: CLIResolver.resolve())
-            process.arguments = ["exec", "-i", target.info.id, "tee", "-a", "--", "/etc/hosts"]
-            let inputPipe = Pipe()
-            process.standardInput = inputPipe
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
+            if await Self.appendToHosts(hostsContent, containerID: target.info.id) { continue }
+            // A container that has already done its work needs no names.
+            let current = (try? await ps())?.first { $0.id == target.info.id }
+            guard current?.state.isActive == true else { continue }
+            FileHandle.standardError.write(Data(
+                "WARNING: \(target.serviceName) cannot find the other services by name: its /etc/hosts could not be written\n".utf8))
+        }
+    }
+
+    /// Append lines to a container's `/etc/hosts`. `tee -a`, so that no shell reads the names.
+    /// As user 0: the file is root's, and `exec` would otherwise run as the image's user.
+    static func appendToHosts(
+        _ lines: String, containerID: String, cli: String = CLIResolver.resolve()
+    ) async -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: cli)
+        process.arguments = ["exec", "-i", "--user", "0", containerID, "tee", "-a", "--", "/etc/hosts"]
+        let input = Pipe()
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        return await withCheckedContinuation { continuation in
+            // Set before `run`: a command that ends at once would not be noticed afterwards.
+            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus == 0) }
             do {
                 try process.run()
-                inputPipe.fileHandleForWriting.write(Data(hostsContent.utf8))
-                inputPipe.fileHandleForWriting.closeFile()
-                // Async-safe: use terminationHandler instead of blocking waitUntilExit
-                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                    process.terminationHandler = { _ in
-                        continuation.resume()
-                    }
-                }
+                try? input.fileHandleForWriting.write(contentsOf: Data(lines.utf8))
+                input.fileHandleForWriting.closeFile()
             } catch {
-                // Silently ignore if container doesn't support exec (e.g. no tee)
+                process.terminationHandler = nil
+                continuation.resume(returning: false)
             }
         }
     }

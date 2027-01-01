@@ -206,6 +206,26 @@ struct ComposeNetworkLifecycleTests {
         #expect(decision("proj-front") == .removeAndRecreate)
     }
 
+    @Test("Service names are written as root, and a failed write is reported", arguments: [Int32(0), 1])
+    func hostsAreWrittenAsRoot(status: Int32) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        // Stands in for Apple's `container`: keeps its arguments and its input.
+        let cli = dir.appendingPathComponent("container").path
+        try "#!/bin/sh\necho \"$@\" > '\(dir.path)/args'\ncat > '\(dir.path)/input'\nexit \(status)\n"
+            .write(toFile: cli, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli)
+
+        let written = await ComposeOrchestrator.appendToHosts("10.0.0.2 db\n", containerID: "proj-web-1", cli: cli)
+
+        #expect(written == (status == 0))
+        #expect(try String(contentsOfFile: dir.path + "/args", encoding: .utf8)
+            == "exec -i --user 0 proj-web-1 tee -a -- /etc/hosts\n")
+        #expect(try String(contentsOfFile: dir.path + "/input", encoding: .utf8) == "10.0.0.2 db\n")
+        #expect(await ComposeOrchestrator.appendToHosts("x\n", containerID: "c", cli: dir.path + "/missing") == false)
+    }
+
     @Test("Hosts entries use the address on a shared network and skip isolated peers")
     func hostsAddressPicksSharedNetwork() {
         func info(_ addresses: [String: String]?, joined: String = "", primary: String = "") -> ContainerInfo {
