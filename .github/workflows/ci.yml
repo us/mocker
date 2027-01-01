@@ -21,7 +21,7 @@ jobs:
           xcode-version: latest-stable
 
       - name: Build
-        run: swift build
+        run: swift build --force-resolved-versions
 
       - name: Test
-        run: swift test
+        run: swift test --force-resolved-versions
