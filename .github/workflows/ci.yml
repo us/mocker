@@ -20,6 +20,18 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      - name: Swift version
+        id: swift
+        run: echo "version=$(swift --version 2>/dev/null | head -1 | shasum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
+      # The packages, cloned and built: six minutes, and a clone GitHub refuses fails the run.
+      # Mocker's own files are newer than the cache after a checkout, so they are always built again.
+      - name: Built packages
+        uses: actions/cache@v6
+        with:
+          path: .build
+          key: build-${{ runner.os }}-${{ steps.swift.outputs.version }}-${{ hashFiles('Package.swift', 'Package.resolved') }}
+
       - name: Build
         run: swift build --force-resolved-versions
 
