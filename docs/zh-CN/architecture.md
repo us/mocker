@@ -262,7 +262,7 @@ CLI Run.run()
   │
   └─ ContainerEngine.run(config)
         │
-        ├─ ContainerStore.findByName("web")  → nil（无冲突）
+        ├─ ContainerStore.find("web")  → nil（无冲突）
         │
         ├─ TODO：Apple Containerization → 启动真实容器进程
         │

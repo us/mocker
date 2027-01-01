@@ -14,7 +14,7 @@ struct ContainerListOptions: ParsableArguments {
     @Option(name: .long, help: "Format output using a custom template")
     var format: String?
 
-    @Flag(name: .customLong("no-trunc"), help: "Don't truncate output")
+    @Flag(name: .customLong("no-trunc"), help: "Accepted for Docker compatibility; container IDs are always whole")
     var noTrunc = false
 
     @Option(name: [.customShort("n"), .long], help: "Show n last created containers (includes all states)")
