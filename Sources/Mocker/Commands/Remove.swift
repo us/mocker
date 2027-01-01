@@ -26,7 +26,10 @@ struct Remove: AsyncParsableCommand {
         try await forEachName(containers) { identifier in
             do {
                 _ = try await engine.remove(identifier, force: force)
-            } catch MockerError.containerNotFound where force {
+            } catch let error as MockerError where force {
+                // As in Docker, no failure. Said all the same: the runtime may have one that mocker did not make.
+                guard case .containerNotFound = error else { throw error }
+                FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
                 return
             }
             // Docker echoes back exactly what the user provided
