@@ -538,7 +538,7 @@ public struct ComposeFile: Sendable {
             return normalizeProjectName(given)
         }
         guard let name = usableProjectName(projectDir.lastPathComponent) else {
-            throw MockerError.operationFailed("""
+            throw MockerError.composeParseError("""
                 no project name can be made from the folder "\(projectDir.lastPathComponent)": it has no letter a to z \
                 and no digit. Give one with --project-name, COMPOSE_PROJECT_NAME or `name:` in the Compose file. \
                 What was started here before is in the project "default".

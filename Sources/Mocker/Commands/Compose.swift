@@ -98,13 +98,15 @@ struct ComposeOptions: ParsableArguments {
             return ComposeFile.merge(loaded)
         }
 
-        // The folder may give no name while the file does: only the second look decides.
-        var project = (try? ComposeFile.resolveProjectName(explicit: projectName, projectDir: projectDir)) ?? "default"
+        // The folder may give no name while the file does: only the second look decides. A file
+        // that builds its `name:` from the missing one gives none either.
+        let noName = "mocker-no-project-name"
+        var project = (try? ComposeFile.resolveProjectName(explicit: projectName, projectDir: projectDir)) ?? noName
         var composeFile = try parse(withProjectName: project)
 
         let resolved = try ComposeFile.resolveProjectName(
             explicit: projectName,
-            composeFileName: composeFile.name,
+            composeFileName: composeFile.name.flatMap { $0.contains(noName) ? nil : $0 },
             projectDir: projectDir
         )
         if resolved != project {
