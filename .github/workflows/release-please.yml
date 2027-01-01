@@ -94,7 +94,7 @@ jobs:
             homepage "https://github.com/us/mocker"
             url "${FORMULA_URL}"
             sha256 "${SHA256}"
-            license "MIT"
+            license "AGPL-3.0-only"
             version "${VERSION#v}"
 
             def install
