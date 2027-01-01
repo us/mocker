@@ -444,8 +444,8 @@ public actor ComposeOrchestrator {
             composeFile, shared: Self.sharedVolumes(composeFile: composeFile, projectName: projectName))
 
         var events: [ComposeEvent] = []
-        let targets = Self.restartTargets(
-            try await ps(), services: service.map { [$0] } ?? Array(composeFile.services.keys), projectName: projectName)
+        let targets = Self.containers(
+            try await ps(), of: service.map { [$0] } ?? Array(composeFile.services.keys), projectName: projectName)
 
         // Stop and remove targets
         for container in targets {
@@ -476,11 +476,11 @@ public actor ComposeOrchestrator {
         return events
     }
 
-    /// The containers `restart` may stop and REMOVE: only those it creates again. A container of
-    /// the project whose service is in another file, or no longer in this one, would be lost.
+    /// The containers `restart` and `rm` may REMOVE: only those of services in the given file. A
+    /// container of the project whose service is in another file would be lost.
     /// Exact service match: a `hasPrefix` here also restarted `web2` when asked for `web`.
-    static func restartTargets(
-        _ containers: [ContainerInfo], services: [String], projectName: String
+    public static func containers(
+        _ containers: [ContainerInfo], of services: [String], projectName: String
     ) -> [ContainerInfo] {
         containers.filter { container in
             services.contains { belongs(container, to: $0, projectName: projectName) }
