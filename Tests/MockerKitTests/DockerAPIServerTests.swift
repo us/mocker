@@ -34,6 +34,18 @@ struct DockerAPIServerTests {
         #expect(HTTPHandler.normalizePath("/version") == "/version")  // "ersion" has no slash → kept
     }
 
+    // MARK: - IDs the docker client has cut
+
+    @Test("a 12 character ID means the one container it was cut from, or nothing")
+    func cutContainerID() {
+        let containers = ["my-project-web-1", "my-project-worker-1", "other-project-db-1"].map {
+            ContainerInfo(id: $0, name: $0, image: "", state: .running, status: "", created: Date())
+        }
+        #expect(HTTPHandler.wholeID("other-projec", in: containers) == "other-project-db-1")
+        #expect(HTTPHandler.wholeID("my-project-w", in: containers) == "my-project-w")  // two fit
+        #expect(HTTPHandler.wholeID("other", in: containers) == "other")  // typed, not cut
+    }
+
     // MARK: - Socket safety (lstat preflight)
 
     @Test("prepareSocketPath refuses to unlink a non-socket file (no clobbering regular files/symlinks)")

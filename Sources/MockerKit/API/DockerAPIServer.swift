@@ -131,7 +131,8 @@ final class HTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         case (.GET, let p) where p.hasPrefix("/containers/") && p.hasSuffix("/json") && p != "/containers/json":
             let id = String(p.dropFirst("/containers/".count).dropLast("/json".count))
             Task {
-                if let info = try? await self.engine.inspect(id) {
+                let containers = (try? await self.engine.list(all: true)) ?? []
+                if let info = try? await self.engine.inspect(Self.wholeID(id, in: containers)) {
                     self.respondEncodable(channel, head, .ok, mapToContainerInspect(info))
                 } else {
                     self.respondError(channel, head, .notFound, "No such container: \(id)")
@@ -140,6 +141,14 @@ final class HTTPHandler: ChannelInboundHandler, @unchecked Sendable {
         default:
             respondError(channel, head, .notFound, "page not found: \(path)")
         }
+    }
+
+    /// The `docker` client cuts every ID it prints to 12 characters, a container's name
+    /// included, and sends that back. Only the one container it can mean is accepted.
+    static func wholeID(_ id: String, in containers: [ContainerInfo]) -> String {
+        guard id.count == 12, !containers.contains(where: { $0.id == id || $0.name == id }) else { return id }
+        let cut = containers.filter { $0.id.hasPrefix(id) }
+        return cut.count == 1 ? cut[0].id : id
     }
 
     // MARK: - /info & /version bodies

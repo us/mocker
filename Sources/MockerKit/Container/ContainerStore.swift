@@ -53,11 +53,11 @@ actor ContainerStore {
         .sorted { $0.created > $1.created }
     }
 
-    func findByName(_ name: String) throws -> ContainerInfo? {
-        try listAll().first { $0.name == name }
-    }
-
-    func findByIDPrefix(_ prefix: String) throws -> ContainerInfo? {
-        try listAll().first { $0.id.hasPrefix(prefix) }
+    /// The container with exactly this name, else the one with exactly this ID. Never a part of
+    /// one: the runtime uses the name as the ID, so the start of an ID is the start of a name,
+    /// and `rm -f db` would remove `db-prod`.
+    func find(_ identifier: String) throws -> ContainerInfo? {
+        let all = try listAll()
+        return all.first { $0.name == identifier } ?? all.first { $0.id == identifier }
     }
 }

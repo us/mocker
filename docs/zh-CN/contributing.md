@@ -140,7 +140,7 @@ swift run mocker inspect <容器>
 - 错误消息必须匹配：`Error response from daemon: ...`
 - `inspect` 始终返回 JSON 数组 `[{...}]`
 - `stop` 和 `rm` 回显用户输入的标识符（而非解析后的名称）
-- 短 ID 恰好为 12 个字符
+- 镜像 ID 截短为 12 个字符；容器的 ID 就是它的名称，会完整显示
 
 ### 命名规范
 

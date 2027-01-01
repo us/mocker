@@ -47,7 +47,7 @@ struct ContainerListOptions: ParsableArguments {
 
         if quiet {
             for container in containers {
-                print(noTrunc ? container.id : container.shortID)
+                print(container.id)
             }
             return
         }
@@ -55,7 +55,7 @@ struct ContainerListOptions: ParsableArguments {
         if let format {
             for c in containers {
                 var output = format
-                output = output.replacingOccurrences(of: "{{.ID}}", with: noTrunc ? c.id : c.shortID)
+                output = output.replacingOccurrences(of: "{{.ID}}", with: c.id)
                 output = output.replacingOccurrences(of: "{{.Image}}", with: c.image)
                 output = output.replacingOccurrences(of: "{{.Command}}", with: c.command)
                 output = output.replacingOccurrences(of: "{{.CreatedAt}}", with: c.createdAgo)
@@ -72,7 +72,7 @@ struct ContainerListOptions: ParsableArguments {
         let headers = ["Container ID", "Image", "Command", "Created", "Status", "Ports", "Names"]
         let rows = containers.map { c in
             [
-                noTrunc ? c.id : c.shortID,
+                c.id,
                 c.image,
                 c.command.isEmpty ? "" : "\"\(c.command)\"",
                 c.createdAgo,

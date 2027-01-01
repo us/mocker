@@ -51,11 +51,6 @@ public struct ContainerInfo: Codable, Sendable, Identifiable {
         self.memoryBytes = memoryBytes
     }
 
-    /// Short ID (first 12 characters).
-    public var shortID: String {
-        String(id.prefix(12))
-    }
-
     /// Formatted creation time relative to now.
     public var createdAgo: String {
         let formatter = RelativeDateTimeFormatter()
