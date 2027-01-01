@@ -15,21 +15,27 @@ Before installing Mocker, ensure you have:
 | Requirement | Version | Notes |
 |-------------|---------|-------|
 | macOS | 26.0+ | Required for Apple Containerization framework |
-| Swift | 6.0+ | [Download from swift.org](https://swift.org/download) |
-| Xcode | 16.0+ | Or Command Line Tools only |
-
-Check your Swift version:
-
-```bash
-swift --version
-# Swift version 6.0.x (swift-6.0.x-RELEASE)
-```
+| [container](https://github.com/apple/container) | 1.5.0+ | Apple's runtime, which mocker drives |
+| Swift, Xcode | 6.0+, 16.0+ | Only to build from source |
 
 ---
 
 ## Installation
 
-### Build from Source (Recommended)
+### Homebrew (Recommended)
+
+```bash
+brew install container us/tap/mocker   # Apple's runtime and mocker
+container system start                 # starts the runtime; offers to install a kernel the first time
+mocker run --rm alpine echo hello
+```
+
+Use the full name `us/tap/mocker`: since Homebrew 6, `brew install mocker` is refused for a tap you
+have not trusted. If you installed mocker that way before, run `brew trust --formula us/tap/mocker`
+once, so that `brew upgrade` keeps working. Skip `container` in the first line if you already have
+Apple's [container](https://github.com/apple/container) from its own installer.
+
+### Build from Source
 
 ```bash
 git clone https://github.com/us/mocker.git
@@ -48,7 +54,6 @@ codesign --force --sign - --timestamp=none \
 
 # Verify
 mocker --version
-# 0.1.0
 ```
 
 ### Development Build
