@@ -59,9 +59,9 @@ See the **[CHANGELOG](CHANGELOG.md)** for the full, always-current release histo
 
 | Component | Version |
 |-----------|---------|
-| macOS | 26.0+ (Sequoia) |
-| Swift | 6.0+ |
-| Xcode | 16.0+ |
+| macOS | 26.0+ (Tahoe), Apple Silicon |
+| Apple [container](https://github.com/apple/container) | installed and started, see below |
+| Swift, Xcode | 6.0+, 16.0+, only to build from source |
 
 > **Note:** The Apple Containerization framework requires macOS 26 on Apple Silicon. Intel Macs are not supported.
 
@@ -70,9 +70,15 @@ See the **[CHANGELOG](CHANGELOG.md)** for the full, always-current release histo
 ### Homebrew (Recommended)
 
 ```bash
-brew tap us/tap
-brew install mocker
+brew install container us/tap/mocker   # Apple's runtime and mocker
+container system start                 # starts the runtime; offers to install a kernel the first time
+mocker run --rm alpine echo hello
 ```
+
+Use the full name `us/tap/mocker`: since Homebrew 6, `brew install mocker` is refused for a tap you
+have not trusted. If you installed mocker that way before, run `brew trust --formula us/tap/mocker`
+once, so that `brew upgrade` keeps working. Skip `container` in the first line if you already have
+Apple's [container](https://github.com/apple/container) from its own installer.
 
 ### Build from Source
 

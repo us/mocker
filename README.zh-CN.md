@@ -55,9 +55,9 @@ mocker exec -it my-app sh
 
 | 组件 | 版本 |
 |------|------|
-| macOS | 26.0+（Sequoia） |
-| Swift | 6.0+ |
-| Xcode | 16.0+ |
+| macOS | 26.0+（Tahoe），Apple Silicon |
+| Apple [container](https://github.com/apple/container) | 已安装并启动，见下文 |
+| Swift、Xcode | 6.0+、16.0+，仅从源码构建时需要 |
 
 > **注意：** Apple Containerization 框架需要 macOS 26 及 Apple Silicon 芯片。不支持 Intel Mac。
 
@@ -66,9 +66,14 @@ mocker exec -it my-app sh
 ### Homebrew（推荐）
 
 ```bash
-brew tap us/tap
-brew install mocker
+brew install container us/tap/mocker   # Apple 的运行时和 mocker
+container system start                 # 启动运行时；首次运行时会提示安装内核
+mocker run --rm alpine echo hello
 ```
+
+请使用完整名称 `us/tap/mocker`：自 Homebrew 6 起，对于未受信任的 tap，`brew install mocker` 会被拒绝。
+如果您之前以该方式安装过 mocker，请运行一次 `brew trust --formula us/tap/mocker`，以便 `brew upgrade` 继续工作。
+如果您已通过 Apple 自己的安装包安装了 [container](https://github.com/apple/container)，请在第一行中去掉 `container`。
 
 ### 从源码构建
 

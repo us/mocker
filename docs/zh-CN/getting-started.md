@@ -18,23 +18,28 @@
 | 需求 | 版本 | 备注 |
 |------|------|------|
 | macOS | 26.0+ | Apple Containerization 框架所需 |
-| Swift | 6.0+ | [从 swift.org 下载](https://swift.org/download) |
-| Xcode | 16.0+ | 或仅安装命令行工具 |
-
-验证 Swift 版本：
-
-```bash
-swift --version
-# Swift version 6.0.x (swift-6.0.x-RELEASE)
-```
+| [container](https://github.com/apple/container) | 1.5.0+ | mocker 所驱动的 Apple 运行时 |
+| Swift、Xcode | 6.0+、16.0+ | 仅从源码构建时需要 |
 
 ## 安装
 
-### 方式一：从源码构建（推荐）
+### 方式一：Homebrew（推荐）
+
+```bash
+brew install container us/tap/mocker   # Apple 的运行时和 mocker
+container system start                 # 启动运行时；首次运行时会提示安装内核
+mocker run --rm alpine echo hello
+```
+
+请使用完整名称 `us/tap/mocker`：自 Homebrew 6 起，对于未受信任的 tap，`brew install mocker` 会被拒绝。
+如果您之前以该方式安装过 mocker，请运行一次 `brew trust --formula us/tap/mocker`，以便 `brew upgrade` 继续工作。
+如果您已通过 Apple 自己的安装包安装了 [container](https://github.com/apple/container)，请在第一行中去掉 `container`。
+
+### 方式二：从源码构建
 
 ```bash
 # 克隆仓库
-git clone https://github.com/yourname/mocker.git
+git clone https://github.com/us/mocker.git
 cd mocker
 
 # 以 release 模式构建
@@ -45,10 +50,9 @@ sudo cp .build/release/mocker /usr/local/bin/mocker
 
 # 验证安装
 mocker --version
-# 0.1.0
 ```
 
-### 方式二：开发模式构建
+### 方式三：开发模式构建
 
 开发时可直接使用 `swift run`，无需安装：
 
