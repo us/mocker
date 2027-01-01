@@ -18,7 +18,7 @@ Be respectful and constructive. We follow the [Contributor Covenant](https://www
 
 ### Prerequisites
 
-- macOS 26+ (for full container support) or macOS 14+ (for development with placeholders)
+- macOS 26+ on Apple silicon
 - Swift 6.0+
 - Xcode 16+
 
@@ -54,7 +54,7 @@ open Package.swift
 ### Clean state for testing
 
 ```bash
-# Remove all Mocker state (containers, images, networks, volumes)
+# Remove mocker's own records and directory volumes (images and networks stay in the runtime)
 rm -rf ~/.mocker
 
 # Rebuild and test
@@ -261,42 +261,6 @@ PR title follows Conventional Commits format:
 - `feat: add mocker login command`
 - `fix: prevent duplicate images on repeated pull`
 - `docs: add compose guide`
-
----
-
-## Implementing Apple Containerization TODOs
-
-The highest-impact contributions are replacing placeholder implementations with real Apple Containerization framework calls. Look for `// TODO:` comments:
-
-```bash
-grep -r "TODO:" Sources/MockerKit/
-```
-
-### Key integration points
-
-**Image Pull** (`ImageManager.swift`):
-```swift
-// TODO: Use Containerization framework to actually pull the image
-// Replace with Apple Containerization image pull API
-```
-
-**Container Start** (`ContainerEngine.swift`):
-```swift
-// TODO: Use Containerization framework to start the container
-// Replace with Container() init + start()
-```
-
-**Container Logs** (`ContainerEngine.swift`):
-```swift
-// TODO: Stream real logs from the container process
-```
-
-### Guidelines for TODO implementation
-
-1. Keep the existing method signature — callers should not change
-2. The placeholder `ContainerInfo` returned should match the real framework's data
-3. Add error handling for framework-specific errors, mapping to `MockerError`
-4. Update the relevant tests
 
 ---
 

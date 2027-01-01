@@ -323,11 +323,6 @@ State is stored as JSON files under `~/.mocker/`:
 ├── containers/
 │   ├── b8482c2a83c8...json    # ContainerInfo
 │   └── 0ca840cf0885...json
-├── images/
-│   ├── sha256:d67dd0f7...json  # ImageInfo
-│   └── sha256:9551aa56...json
-├── networks/
-│   └── a69bb9f3bb64.json      # NetworkInfo
 └── volumes/
     └── pgdata/
         └── _data/              # Directory volume (bind-mounted)
@@ -335,7 +330,7 @@ State is stored as JSON files under `~/.mocker/`:
 
 Only directory volumes live here: those several compose services share, and those from
 earlier releases. Other named volumes are ext4 images in the `container` runtime
-(`container volume ls`).
+(`container volume ls`). Images and networks live in that runtime too.
 
 Stores load all JSON files from their directory on init. No database, no daemon — just files.
 
@@ -347,11 +342,11 @@ Container lifecycle delegates to Apple's `container` CLI subprocess. Image opera
 
 | Operation | Backend |
 |-----------|---------|
-| `run`, `stop`, `exec`, `logs` | `/usr/local/bin/container` subprocess |
+| `run`, `stop`, `exec`, `logs` | `container` subprocess |
 | `build` | `container build` with live streaming output |
 | `pull`, `push`, `tag`, `rmi` | `Containerization.ImageStore` (direct framework) |
 | `images` | Apple CLI image store (shows all pulled + built images) |
 | `stats` | VM process RSS/CPU via `ps` (VirtualMachine.xpc matching) |
-| Port mapping `-p` | Persistent `mocker __proxy` subprocess per port |
+| Port mapping `-p` | Passed to `container run -p`, which forwards the port |
 
 This hybrid approach gives a fully working Docker-compatible tool on macOS 26 today, with the option to deepen framework integration over time.
