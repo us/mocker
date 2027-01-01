@@ -233,6 +233,9 @@ The project name is resolved in this order, first match wins:
 5. the project directory's name
 
 The resolved name is lowercased, and any character outside `[a-z0-9_-]` becomes a dash.
+If the directory's name has no letter a to z and no digit, give a name in one of the other ways: mocker
+stops and asks for it, as Docker does. Older versions used `default` there; `-p default` still reaches
+what they started.
 `mocker compose config` prints the name it resolved, and the file can read it back as
 `${COMPOSE_PROJECT_NAME}`.
 
