@@ -19,6 +19,12 @@ struct ContainerConfigTests {
         #expect(mapping.portProtocol == .udp)
     }
 
+    @Test("A port shows the address it is bound to")
+    func portMappingHostAddress() throws {
+        #expect(try PortMapping.parse("127.0.0.1:8080:80").hostAddress == "127.0.0.1:8080")
+        #expect(try PortMapping.parse("8080:80").hostAddress == "0.0.0.0:8080")
+    }
+
     @Test("Parse invalid port mapping throws")
     func parseInvalidPortMapping() {
         #expect(throws: MockerError.self) {
