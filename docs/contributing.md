@@ -235,6 +235,18 @@ try config.ensureDirectories()
 
 ---
 
+### On a real runtime
+
+CI compiles and runs the unit tests, but its machines cannot start a container. Before a
+release, run this on a Mac with Apple's `container`:
+
+```bash
+scripts/mac-check.sh
+```
+
+It builds the checkout, brings up web, Postgres and Redis, and ends with `RESULT: PASS` or
+`RESULT: FAIL`. `OPEN` marks a known gap and does not count.
+
 ## Submitting a Pull Request
 
 1. **Ensure tests pass:** `swift test`
