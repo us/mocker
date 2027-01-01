@@ -48,25 +48,4 @@ actor ImageStore {
         // Newest first; entries with an unknown timestamp sort last.
         .sorted { ($0.created ?? .distantPast) > ($1.created ?? .distantPast) }
     }
-
-    func findByReference(_ reference: String) throws -> ImageInfo? {
-        let images = try listAll()
-
-        // Try exact match on reference
-        if let match = images.first(where: { $0.reference == reference }) {
-            return match
-        }
-
-        // Try matching repository only (assumes "latest" tag)
-        if let match = images.first(where: { $0.repository == reference }) {
-            return match
-        }
-
-        // Try matching ID prefix
-        if let match = images.first(where: { $0.id.hasPrefix(reference) }) {
-            return match
-        }
-
-        return nil
-    }
 }
