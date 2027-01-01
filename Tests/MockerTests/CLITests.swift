@@ -89,6 +89,7 @@ struct CLITests {
 
     @Test("Compose up refuses the flags that would report a false success", arguments: [
         ["--exit-code-from", "test"], ["--exit-code-from=test"], ["--abort-on-container-exit"],
+        ["--abort-on-container-failure"],
     ])
     func composeUpRefusesExitCodeFlags(flags: [String]) {
         do {

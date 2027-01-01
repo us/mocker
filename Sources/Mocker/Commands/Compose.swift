@@ -174,7 +174,7 @@ struct ComposeUp: AsyncParsableCommand {
     @Flag(name: .customLong("abort-on-container-exit"), help: "Not supported yet: up stops with an error")
     var abortOnContainerExit = false
 
-    @Flag(name: .customLong("abort-on-container-failure"), help: "Stops all containers if any container exited with failure")
+    @Flag(name: .customLong("abort-on-container-failure"), help: "Not supported yet: up stops with an error")
     var abortOnContainerFailure = false
 
     @Flag(name: .customLong("always-recreate-deps"), help: "Recreate dependent containers")
@@ -266,6 +266,7 @@ struct ComposeUp: AsyncParsableCommand {
         // run in CI would be green with failing tests.
         let unsupported = (exitCodeFrom != nil ? ["--exit-code-from"] : [])
             + (abortOnContainerExit ? ["--abort-on-container-exit"] : [])
+            + (abortOnContainerFailure ? ["--abort-on-container-failure"] : [])
         guard unsupported.isEmpty else {
             throw ValidationError("""
                 not supported yet by mocker compose up: \(unsupported.joined(separator: ", ")). \

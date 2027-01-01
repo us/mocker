@@ -1006,7 +1006,7 @@ mocker compose up [OPTIONS] [SERVICE...]
 |------|-------|-------------|
 | `--detach` | `-d` | Run containers in the background |
 | `--abort-on-container-exit` | | Not supported yet, `up` stops with an error |
-| `--abort-on-container-failure` | | Stops all containers if any container exited with failure |
+| `--abort-on-container-failure` | | Not supported yet, `up` stops with an error |
 | `--always-recreate-deps` | | Recreate dependent containers |
 | `--attach` | | Restrict attaching to the specified services |
 | `--attach-dependencies` | | Automatically attach to log output of dependent services |
