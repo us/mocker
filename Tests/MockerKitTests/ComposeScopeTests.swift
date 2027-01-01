@@ -13,13 +13,13 @@ struct ComposeScopeTests {
             labels: ["com.mocker.compose.project": project, "com.mocker.compose.service": service])
     }
 
-    @Test("restart leaves containers alone whose service is not in this file")
-    func restart() {
+    @Test("restart and rm leave containers alone whose service is not in this file")
+    func scope() {
         // `db` was started from another file of the same project.
         let running = [container("web"), container("db"), container("web2"), container("web", project: "other")]
-        #expect(ComposeOrchestrator.restartTargets(running, services: ["web", "web2"], projectName: "shop").map(\.name)
+        #expect(ComposeOrchestrator.containers(running, of: ["web", "web2"], projectName: "shop").map(\.name)
             == ["shop-web-1", "shop-web2-1"])
-        #expect(ComposeOrchestrator.restartTargets(running, services: ["web"], projectName: "shop").map(\.name)
+        #expect(ComposeOrchestrator.containers(running, of: ["web"], projectName: "shop").map(\.name)
             == ["shop-web-1"])
     }
 

@@ -1313,11 +1313,9 @@ struct ComposeRm: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
-        let targets = services.isEmpty
-            ? containers
-            : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
-
+        let targets = ComposeOrchestrator.containers(
+            try await orchestrator.ps(), of: services.isEmpty ? Array(composeFile.services.keys) : services,
+            projectName: project)
         let removable = ComposeOrchestrator.removable(targets, stopFirst: stopBeforeRemove)
         if removable.isEmpty {
             FileHandle.standardError.write(Data("No stopped containers\n".utf8))
@@ -1325,7 +1323,8 @@ struct ComposeRm: AsyncParsableCommand {
         var failed = false
         for c in removable {
             do {
-                if c.state.isActive { _ = try await engine.stop(c.id) }
+                // One that ended by itself is fine; `remove` refuses one that still runs.
+                if c.state.isActive { _ = try? await engine.stop(c.id) }
                 _ = try await engine.remove(c.id)
                 print("Container \(c.name)  Removed")
             } catch {
