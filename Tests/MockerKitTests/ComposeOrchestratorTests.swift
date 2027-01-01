@@ -568,4 +568,21 @@ struct ComposeOrchestratorTests {
         #expect(mounts.count == 1)
         #expect(mounts[0].source == "/tmp/mocker-issue-60-project/shared")
     }
+
+    @Test("A missing bind source stops before anything is removed; a present one passes")
+    func checkMountsNeedsTheHostPath() throws {
+        let projectDir = try ComposeTestHelpers.makeProjectDir([.file("conf/app.conf", "")])
+        func compose(_ volume: String) throws -> ComposeFile {
+            try ComposeFile.parse("services: {app: {image: alpine, volumes: [\"\(volume)\"]}}\nvolumes: {data: }")
+        }
+        for volume in ["./conf:/c", "data:/d", "/cache"] {
+            try ComposeOrchestrator.checkMounts(compose(volume), projectDir: projectDir)
+        }
+        #expect(throws: MockerError.self) {
+            try ComposeOrchestrator.checkMounts(compose("./missing:/c"), projectDir: projectDir)
+        }
+        #expect(throws: MockerError.self) {
+            try ComposeOrchestrator.checkMounts(compose("undeclared:/c"), projectDir: projectDir)
+        }
+    }
 }

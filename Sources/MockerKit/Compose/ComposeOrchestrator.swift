@@ -65,6 +65,7 @@ public actor ComposeOrchestrator {
         var events: [ComposeEvent] = []
 
         try composeFile.validateNetworkReferences()
+        try Self.checkMounts(composeFile, projectDir: projectDir)
 
         // An external network is declared, not owned: the project joins it and must not
         // start at all if it is missing, rather than silently running unconnected.
@@ -459,6 +460,11 @@ public actor ComposeOrchestrator {
 
     /// Restart a specific service or all services.
     public func restart(composeFile: ComposeFile, service: String? = nil) async throws -> [ComposeEvent] {
+        // What is restarted is removed and created again, so the same checks as in `up` hold.
+        var recreated = composeFile
+        if let service { recreated.services = recreated.services.filter { $0.key == service } }
+        try Self.checkMounts(recreated, projectDir: projectDir)
+
         var events: [ComposeEvent] = []
         let containers = try await ps()
         let targets: [ContainerInfo]
@@ -657,6 +663,21 @@ public actor ComposeOrchestrator {
         )
 
         return try await engine.run(config)
+    }
+
+    /// Everything about mounts that is known to fail, checked before `up` or `restart`
+    /// removes a container. The runtime refuses a bind whose host path does not exist.
+    static func checkMounts(_ composeFile: ComposeFile, projectDir: URL) throws {
+        try composeFile.validateVolumes()
+        for service in composeFile.services.values.sorted(by: { $0.name < $1.name }) {
+            let binds = try resolveVolumeMounts(
+                service.volumes, projectDir: projectDir, namedVolumeSources: [:]
+            ).map(\.source).filter { !$0.isEmpty }
+            for path in binds where !FileManager.default.fileExists(atPath: path) {
+                throw MockerError.operationFailed(
+                    "service \"\(service.name)\": bind source path does not exist: \(path)")
+            }
+        }
     }
 
     /// Resolve volume spec strings from a compose service into `VolumeMount` values.
