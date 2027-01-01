@@ -15,7 +15,7 @@
 
 ---
 
-Mocker 是一款 **Docker 兼容的 CLI + Compose** 工具，使用 Apple 的 [Containerization](https://developer.apple.com/documentation/containerization) 框架（macOS 26+）在 macOS 上原生运行。它与 Docker 使用相同的命令、相同的参数和相同的输出格式，让您现有的脚本和操作习惯无缝迁移。
+Mocker 是一款 **Docker 兼容的 CLI + Compose** 工具，使用 Apple 的 [Containerization](https://github.com/apple/containerization) 框架（macOS 26+）在 macOS 上原生运行。它与 Docker 使用相同的命令、相同的参数和相同的输出格式，让您现有的脚本和操作习惯无缝迁移。
 
 ## 只需将 `docker` 替换为 `mocker`
 
@@ -300,7 +300,7 @@ mocker/
 | 关注点 | 方案 |
 |--------|------|
 | 线程安全 | 所有引擎/管理器均为 `actor` 类型 |
-| 状态持久化 | JSON 文件存储于 `~/.mocker/{containers,images,networks,volumes}/` |
+| 状态持久化 | JSON 文件存储于 `~/.mocker/{containers,volumes}/`；镜像和网络由 Apple 的 `container` 运行时保存 |
 | CLI 解析 | `swift-argument-parser` + `AsyncParsableCommand` |
 | YAML 解析 | `Yams` 库 |
 | Compose 命名 | Docker v2 规范：`项目名-服务名-1`（连字符分隔） |
@@ -313,8 +313,6 @@ Mocker 将所有状态存储在 `~/.mocker/`：
 ```
 ~/.mocker/
 ├── containers/   # 容器元数据（每个容器一个 JSON 文件）
-├── images/       # 镜像元数据
-├── networks/     # 网络元数据
 └── volumes/      # 目录卷（多个 compose 服务共享的卷，或早期版本创建的卷）
 ```
 
@@ -376,12 +374,12 @@ Mocker 将容器生命周期（run、stop、exec、logs、build）委托给 Appl
 
 | 操作 | 后端实现 |
 |------|---------|
-| `run`、`stop`、`exec`、`logs` | `/usr/local/bin/container` 子进程 |
+| `run`、`stop`、`exec`、`logs` | `container` 子进程 |
 | `build` | `container build`，实时流式输出 |
 | `pull`、`push`、`tag`、`rmi` | `Containerization.ImageStore`（直接调用框架） |
 | `images` | Apple CLI 镜像仓库（显示所有拉取和构建的镜像） |
 | `stats` | 通过 `ps` 读取 VirtualMachine.xpc 进程的 RSS/CPU |
-| 端口映射 `-p` | 每个端口启动一个持久化 `mocker __proxy` 子进程 |
+| 端口映射 `-p` | 传给 `container run -p`，由其转发端口 |
 
 ## 路线图
 
@@ -392,8 +390,8 @@ Mocker 将容器生命周期（run、stop、exec、logs、build）委托给 Appl
 - [x] macOS 26 上的真实容器运行（通过 Apple `container` CLI）
 - [x] `mocker build` — 委托 `container build`，支持实时输出
 - [x] `mocker stats` — 从 VM 进程读取真实 CPU% 和内存数据
-- [x] 端口映射（`-p`）— 用户态 TCP 代理子进程
-- [ ] 镜像仓库认证（`mocker login`）
+- [x] 端口映射（`-p`），由 `container` 运行时发布
+- [x] 镜像仓库认证（`mocker login` / `mocker logout`，凭据保存在钥匙串中）
 - [ ] `mocker compose --scale`
 - [ ] MenuBar 实时容器指标
 - [ ] 镜像层大小报告

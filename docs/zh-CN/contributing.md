@@ -11,7 +11,6 @@
 - [编码规范](#编码规范)
 - [测试](#测试)
 - [提交 Pull Request](#提交-pull-request)
-- [实现 Apple Containerization TODOs](#实现-apple-containerization-todos)
 
 ## 行为准则
 
@@ -21,7 +20,7 @@
 
 ### 前置条件
 
-- macOS 26+（完整容器支持）或 macOS 14+（使用占位符进行开发）
+- macOS 26+（Apple 芯片）
 - Swift 6.0+
 - Xcode 16+
 
@@ -57,7 +56,7 @@ open Package.swift
 ### 测试用清洁环境
 
 ```bash
-# 删除所有 Mocker 状态（容器、镜像、网络、卷）
+# 删除 mocker 自己的记录和目录卷（镜像和网络保留在运行时中）
 rm -rf ~/.mocker
 
 # 重新构建并测试
@@ -244,40 +243,6 @@ try config.ensureDirectories()
 - `feat: 添加 mocker login 命令`
 - `fix: 防止重复拉取时产生重复镜像`
 - `docs: 添加 Compose 指南`
-
-## 实现 Apple Containerization TODOs
-
-影响最大的贡献是将占位符实现替换为真实的 Apple Containerization 框架调用。查找 `// TODO:` 注释：
-
-```bash
-grep -r "TODO:" Sources/MockerKit/
-```
-
-### 关键集成点
-
-**镜像拉取**（`ImageManager.swift`）：
-```swift
-// TODO: 使用 Containerization 框架实际拉取镜像
-// 替换为 Apple Containerization 的镜像拉取 API
-```
-
-**容器启动**（`ContainerEngine.swift`）：
-```swift
-// TODO: 使用 Containerization 框架启动容器
-// 替换为 Container() 初始化 + start()
-```
-
-**容器日志**（`ContainerEngine.swift`）：
-```swift
-// TODO: 从容器进程流式传输真实日志
-```
-
-### TODO 实现指南
-
-1. 保持现有方法签名不变——调用方不应需要修改
-2. 返回的占位符 `ContainerInfo` 应与框架真实数据格式匹配
-3. 为框架特定的错误添加处理，映射到 `MockerError`
-4. 更新相关测试
 
 ## 有问题？
 

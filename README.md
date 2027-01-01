@@ -18,7 +18,7 @@ If Mocker saves you from Docker Desktop, [**sponsor the project on GitHub**](htt
 
 ---
 
-Mocker is a **Docker-compatible CLI + Compose** tool that runs natively on macOS using Apple's [Containerization](https://developer.apple.com/documentation/containerization) framework (macOS 26+). It speaks the same language as Docker — same commands, same flags, same output format — so your existing scripts and muscle memory just work.
+Mocker is a **Docker-compatible CLI + Compose** tool that runs natively on macOS using Apple's [Containerization](https://github.com/apple/containerization) framework (macOS 26+). It speaks the same language as Docker — same commands, same flags, same output format — so your existing scripts and muscle memory just work.
 
 ## Just replace `docker` with `mocker`
 
@@ -364,7 +364,7 @@ mocker/
 | Concern | Approach |
 |---------|----------|
 | Thread safety | All engines/managers are `actor` types |
-| Persistence | JSON files in `~/.mocker/{containers,images,volumes}/`; networks live in the container runtime itself |
+| Persistence | JSON files in `~/.mocker/{containers,volumes}/`; images and networks live in Apple's `container` runtime |
 | CLI parsing | `swift-argument-parser` with `AsyncParsableCommand` |
 | YAML parsing | `Yams` library |
 | Compose naming | Docker v2 convention: `projectName-serviceName-1` (hyphen separator) |
@@ -377,7 +377,6 @@ Mocker stores all state in `~/.mocker/`:
 ```
 ~/.mocker/
 ├── containers/   # Container metadata (one JSON file per container)
-├── images/       # Image metadata
 └── volumes/      # Directory volumes (shared by compose services, or from earlier releases)
 ```
 
@@ -440,12 +439,12 @@ approach gives you a fully working Docker-compatible tool on macOS 26 today:
 
 | Operation | Backend |
 |-----------|---------|
-| `run`, `stop`, `exec`, `logs` | `/usr/local/bin/container` subprocess |
+| `run`, `stop`, `exec`, `logs` | `container` subprocess |
 | `build` | `container build` with live streaming output |
 | `pull`, `push`, `tag`, `rmi` | `Containerization.ImageStore` (direct framework) |
 | `images` | Apple CLI image store (shows all pulled + built images) |
 | `stats` | VM process RSS/CPU via `ps` (VirtualMachine.xpc matching) |
-| Port mapping `-p` | Persistent `mocker __proxy` subprocess per port |
+| Port mapping `-p` | Passed to `container run -p`, which forwards the port |
 
 ## Roadmap
 
@@ -456,7 +455,7 @@ approach gives you a fully working Docker-compatible tool on macOS 26 today:
 - [x] Real container execution on macOS 26 (via Apple `container` CLI)
 - [x] `mocker build` — delegates to `container build` with live output
 - [x] `mocker stats` — real CPU% and memory from VM process
-- [x] Port mapping (`-p`) — userspace TCP proxy subprocess
+- [x] Port mapping (`-p`), published by the `container` runtime
 - [x] Registry authentication (`mocker login` / `mocker logout`, keychain-backed)
 - [ ] `mocker compose --scale`
 - [ ] MenuBar live container metrics (CPU, memory, logs)

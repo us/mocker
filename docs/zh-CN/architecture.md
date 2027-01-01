@@ -263,7 +263,7 @@ CLI Run.run()
         │
         ├─ ContainerStore.find("web")  → nil（无冲突）
         │
-        ├─ TODO：Apple Containerization → 启动真实容器进程
+        ├─ Apple container CLI → 启动容器 VM
         │
         ├─ ContainerInfo(id: 随机ID, name: "web", state: .running, ...)
         │
@@ -319,31 +319,24 @@ Mocker 全程使用 Swift 6 严格并发模型：
 ├── containers/
 │   ├── b8482c2a83c8...json    # ContainerInfo
 │   └── 0ca840cf0885...json
-├── images/
-│   ├── sha256:d67dd0f7...json  # ImageInfo
-│   └── sha256:9551aa56...json
-├── networks/
-│   └── a69bb9f3bb64.json      # NetworkInfo
 └── volumes/
     └── pgdata/
         └── _data/              # 目录卷（绑定挂载）
 ```
 
-这里只存放目录卷：多个 compose 服务共享的卷，以及早期版本创建的卷。其余命名卷由 `container` 运行时以 ext4 镜像形式管理（`container volume ls`）。
+这里只存放目录卷：多个 compose 服务共享的卷，以及早期版本创建的卷。其余命名卷由 `container` 运行时以 ext4 镜像形式管理（`container volume ls`）。镜像和网络也保存在该运行时中。
 
 存储层在初始化时从目录读取所有 JSON 文件。无数据库，无守护进程——只有文件。
 
 ## Apple Containerization 集成
 
-所有实际的容器操作都标注了 `// TODO:` 注释，目前使用占位符实现。在 macOS 26 上，这些将被替换为对 Apple Containerization 框架的调用：
+容器生命周期委托给 Apple 的 `container` CLI 子进程，镜像操作直接使用 `Containerization.ImageStore`。
 
-```swift
-// TODO: 使用 Containerization 框架实际拉取镜像
-// 替换为：try await Container.Image.pull(reference)
-
-// TODO: 使用 Containerization 框架启动容器
-// 替换为：let container = try await Container(config: ...)
-//          try await container.start()
-```
-
-占位层的存在意味着 CLI 在 macOS 26 之前已完全可用于测试和开发，所有状态管理、错误处理和输出格式化均正确运行。
+| 操作 | 后端实现 |
+|------|---------|
+| `run`、`stop`、`exec`、`logs` | `container` 子进程 |
+| `build` | `container build`，实时流式输出 |
+| `pull`、`push`、`tag`、`rmi` | `Containerization.ImageStore`（直接调用框架） |
+| `images` | Apple CLI 镜像仓库（显示所有拉取和构建的镜像） |
+| `stats` | 通过 `ps` 读取 VirtualMachine.xpc 进程的 RSS/CPU |
+| 端口映射 `-p` | 传给 `container run -p`，由其转发端口 |
