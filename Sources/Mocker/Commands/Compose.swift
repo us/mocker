@@ -280,6 +280,10 @@ struct ComposeUp: AsyncParsableCommand {
             return
         }
 
+        for warning in composeFile.volumeWarnings {
+            FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
+        }
+
         try config.ensureDirectories()
 
         let engine = try ContainerEngine(config: config)
@@ -1493,6 +1497,10 @@ struct ComposeCreate: AsyncParsableCommand {
         if options.dryRun {
             ComposeDryRun.report("create", targets: composeFile.serviceOrder().map { "\(project)-\($0)-1" })
             return
+        }
+
+        for warning in composeFile.volumeWarnings {
+            FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
         }
 
         try config.ensureDirectories()

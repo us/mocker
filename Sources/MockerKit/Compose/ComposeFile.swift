@@ -461,6 +461,36 @@ public struct ComposeFile: Sendable {
         }
     }
 
+    /// Throw when a volume entry cannot be honoured, or names a volume the file never
+    /// declares: the service would run without it and write into its own container.
+    public func validateVolumes() throws {
+        for service in services.values.sorted(by: { $0.name < $1.name }) {
+            if let error = service.volumeErrors.first {
+                throw MockerError.composeParseError("service \"\(service.name)\": \(error)")
+            }
+            for spec in service.volumes {
+                let source = try VolumeMount.parse(spec).source
+                guard !source.isEmpty, !source.contains("/"), !source.hasPrefix("."), !source.hasPrefix("~"),
+                      volumes[source] == nil else { continue }
+                // Declaring it is not enough: the service's hash stays the same, so a plain
+                // `up` would keep the old container and leave the new volume empty.
+                throw MockerError.composeParseError("""
+                    service "\(service.name)" refers to undefined volume \(source)
+                    Declare it under the top-level "volumes:". If "\(service.name)" has run before, its data is \
+                    inside the container: copy it out while it runs (mocker compose cp), then run \
+                    "mocker compose up --force-recreate" and copy it back.
+                    """)
+            }
+        }
+    }
+
+    /// One line for each volume entry that has no effect.
+    public var volumeWarnings: [String] {
+        services.values.sorted { $0.name < $1.name }.flatMap { service in
+            service.volumeWarnings.map { "\($0) (\(service.name))" }
+        }
+    }
+
     /// Throw `no such service: <name>` for any requested name absent from the project,
     /// matching `docker compose`'s behaviour of erroring instead of silently doing nothing.
     /// Only literal, user-typed names are checked — transitive dependencies are resolved
@@ -547,6 +577,11 @@ public struct ComposeService: Sendable {
     public var restartPolicyMaxAttempts: Int?
     public var restartPolicyWindow: String?
 
+    // Volume entries that are not in `volumes`: refused by `validateVolumes`, or left out
+    // and named by `volumeWarnings`. Not part of the hash.
+    var volumeErrors: [String] = []
+    var volumeWarnings: [String] = []
+
     private enum HashCodingKeys: String, CodingKey {
         case name, image, command, entrypoint, environment, ports, volumes, networks
         case restart, labels, hostname, workingDir, platform
@@ -572,7 +607,7 @@ public struct ComposeService: Sendable {
     public static func parse(name: String, from dict: [String: Any]) throws -> ComposeService {
         let environment = parseEnvironment(dict["environment"])
         let ports = (dict["ports"] as? [Any])?.compactMap { "\($0)" } ?? []
-        let volumes = (dict["volumes"] as? [Any])?.compactMap { "\($0)" } ?? []
+        let volumes = parseVolumes(dict["volumes"])
         // Both spellings are valid: a list of names, or a mapping whose keys are the
         // names and whose values carry per-network options such as `aliases`.
         let networks: [String]
@@ -630,7 +665,7 @@ public struct ComposeService: Sendable {
             restartPolicyWindow = nil
         }
 
-        return ComposeService(
+        var service = ComposeService(
             name: name,
             image: dict["image"] as? String,
             build: build,
@@ -638,7 +673,7 @@ public struct ComposeService: Sendable {
             entrypoint: entrypoint,
             environment: environment,
             ports: ports,
-            volumes: volumes,
+            volumes: volumes.specs,
             networks: networks,
             dependsOn: dependsOn,
             restart: restartValue,
@@ -657,6 +692,9 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: restartPolicyMaxAttempts,
             restartPolicyWindow: restartPolicyWindow
         )
+        service.volumeErrors = volumes.errors
+        service.volumeWarnings = volumes.warnings
+        return service
     }
 
     /// Default tag for an image built from this service's `build` config.
@@ -669,7 +707,7 @@ public struct ComposeService: Sendable {
     /// `labels` are field-merged (later wins on key collision); list-valued
     /// fields are replaced by the later file unless it is empty.
     func merged(with other: ComposeService) -> ComposeService {
-        ComposeService(
+        var result = ComposeService(
             name: name,
             image: other.image ?? image,
             build: other.build ?? build,
@@ -696,6 +734,9 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: other.restartPolicyMaxAttempts ?? restartPolicyMaxAttempts,
             restartPolicyWindow: other.restartPolicyWindow ?? restartPolicyWindow
         )
+        result.volumeErrors = volumeErrors + other.volumeErrors
+        result.volumeWarnings = volumeWarnings + other.volumeWarnings
+        return result
     }
 
     /// Decide how this service's image should be obtained, per the Compose spec.
@@ -720,6 +761,54 @@ public struct ComposeService: Sendable {
     public static func imageMatches(_ info: ImageInfo, tag: String) -> Bool {
         guard let ref = try? ImageReference.parse(tag) else { return false }
         return info.repository.hasSuffix(ref.repository) && info.tag == ref.tag
+    }
+
+    /// Read `volumes:` into the short form (`source:target[:ro]`) the rest of the code uses.
+    /// A mapping must never be printed as text instead: the order of its keys differs in
+    /// each process, and with it the config hash.
+    private static func parseVolumes(_ value: Any?) -> (specs: [String], errors: [String], warnings: [String]) {
+        var specs: [String] = [], errors: [String] = [], warnings: [String] = []
+        func add(anonymous target: String) {
+            specs.append(target)
+            warnings.append("volume \(target) has no name and is not mounted, its data is lost with the container")
+        }
+        for entry in value as? [Any] ?? [] {
+            guard let dict = entry as? [String: Any] else {
+                let spec = "\(entry)"
+                if spec.contains(":") { specs.append(spec) } else { add(anonymous: spec) }
+                continue
+            }
+            // `source:` without a value is NSNull, an empty variable an empty text.
+            let source = (dict["source"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            guard let target = dict["target"] as? String, !target.isEmpty else {
+                errors.append("a volume entry has no target")
+                continue
+            }
+            let mode = dict["read_only"] as? Bool == true ? ":ro" : ""
+            switch dict["type"] as? String {
+            case "volume":
+                if (dict["volume"] as? [String: Any])?["subpath"] != nil {
+                    errors.append("volume \(target) uses subpath, which is not supported")
+                } else if let source {
+                    specs.append("\(source):\(target)\(mode)")
+                } else {
+                    add(anonymous: target)
+                }
+            case "bind":
+                if let source {
+                    // A bare word would read as the name of a volume.
+                    let isPath = source.contains("/") || source.hasPrefix(".") || source.hasPrefix("~")
+                    specs.append("\(isPath ? source : "./\(source)"):\(target)\(mode)")
+                } else {
+                    errors.append("bind mount \(target) has no source")
+                }
+            case let type?:
+                warnings.append("volume \(target) of type \(type) is not supported and not mounted")
+            case nil:
+                errors.append("volume \(target) has no type")
+            }
+        }
+        return (specs, errors, warnings)
     }
 
     private static func parseEnvironment(_ value: Any?) -> [String: String] {
