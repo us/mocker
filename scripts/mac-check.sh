@@ -38,7 +38,7 @@ open_gap() {
   printf '\n### %s\n' "$1" >>"$LOG"
   if "${@:2}" >>"$LOG" 2>&1; then echo "PASS  $1"; else echo "OPEN  $1"; fi
 }
-stop_here() { echo "FAIL  $1"; echo "RESULT: FAIL"; exit 1; }
+stop_here() { echo "FAIL  $1"; exit 1; }
 
 cleanup() {
   status=$?
@@ -47,7 +47,14 @@ cleanup() {
     left=$({ container ls -a; container volume ls; container network ls; } 2>/dev/null | grep "$PROJECT")
     [ -z "$left" ] || printf 'Not removed, please look:\n%s\n' "$left"
   fi
-  if [ "$status" = 0 ]; then rm -rf "$WORK"; else echo "Log: $LOG"; fi
+  # The result is always the last line, also after Ctrl-C.
+  if [ "$status" = 0 ]; then
+    rm -rf "$WORK"
+    echo "RESULT: PASS"
+  else
+    echo "Log: $LOG"
+    echo "RESULT: FAIL"
+  fi
 }
 
 retry() { # retry <seconds> <command...>
@@ -79,8 +86,10 @@ if [ -z "${ANY_RUNTIME:-}" ]; then
 fi
 if [ -z "${MOCKER:-}" ]; then
   echo "Building mocker ..."
-  swift build --product mocker >"$LOG" 2>&1 || { tail -20 "$LOG"; stop_here "mocker builds"; }
-  MOCKER="$(swift build --show-bin-path)/mocker"
+  # As the release job builds it.
+  build=(swift build --force-resolved-versions -c release)
+  "${build[@]}" --product mocker >"$LOG" 2>&1 || { tail -20 "$LOG"; stop_here "mocker builds"; }
+  MOCKER="$("${build[@]}" --show-bin-path)/mocker"
 fi
 if [ -z "${ANY_RUNTIME:-}" ] && ! container system status >/dev/null 2>&1; then
   limit 600 container system start --enable-kernel-install >>"$LOG" 2>&1 || stop_here "container system start"
@@ -180,8 +189,10 @@ check "and has not touched the running container" same_container
 check "up with a changed key succeeds" main changed.yaml up -d
 check "a changed key makes a new container" new_container
 check "the data survives it" retry 90 row_is_there
+check "a mark is set before down" mark
 check "down succeeds" main main.yaml down
 check "up after down succeeds" main main.yaml up -d
+check "down has removed the container" new_container
 check "the data survives down and up" retry 90 row_is_there
 
 # --- known gaps ---------------------------------------------------------------------------
@@ -196,5 +207,4 @@ open_gap "a service waits for a healthy database and finds it at once" \
   retry 5 probe_was_ready
 open_gap "a key without effect is named" grep -qi healthcheck "$WORK/gaps.out"
 
-if [ "$failed" = 0 ]; then echo "RESULT: PASS"; else echo "RESULT: FAIL"; fi
 exit "$failed"
