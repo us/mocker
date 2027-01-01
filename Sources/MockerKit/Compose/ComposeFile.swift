@@ -752,12 +752,20 @@ public struct ComposeService: Sendable {
     }
 
     /// Whether an existing image is the one `tag` names, used to skip rebuilds when `--build`
-    /// was not requested. The store lists `app` as `docker.io/library/app`; a bare suffix match
-    /// would take `my-app-web` for `app-web`.
+    /// was not requested. `app`, `library/app` and `docker.io/library/app` are one image; a bare
+    /// suffix match would also take `my-app-web` for `app-web`.
     public static func imageMatches(_ info: ImageInfo, tag: String) -> Bool {
         guard let ref = try? ImageReference.parse(tag) else { return false }
-        let prefixes = ref.registry.map { ["\($0)/"] } ?? ["", "docker.io/", "docker.io/library/"]
-        return info.tag == ref.tag && prefixes.contains { info.repository == $0 + ref.repository }
+        func short(_ name: String) -> Substring {
+            var name = name[...]
+            for prefix in ["docker.io/", "index.docker.io/", "registry-1.docker.io/", "library/"]
+            where name.hasPrefix(prefix) {
+                name = name.dropFirst(prefix.count)
+            }
+            return name
+        }
+        let wanted = ref.registry.map { "\($0)/\(ref.repository)" } ?? ref.repository
+        return info.tag == ref.tag && short(info.repository) == short(wanted)
     }
 
     /// Read `volumes:` into the short form (`source:target[:ro]`) the rest of the code uses.
