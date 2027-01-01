@@ -14,7 +14,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
         .package(url: "https://github.com/jpsim/Yams.git", from: "5.1.3"),
-        .package(url: "https://github.com/apple/containerization.git", branch: "main"),
+        .package(url: "https://github.com/apple/containerization.git", exact: "0.54.0"),
         // Docker Engine API server (`mocker serve`) — unix-socket HTTP. swift-nio is already
         // resolved transitively (pinned 2.95.0 via containerization); declare it directly.
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.95.0"),

@@ -30,6 +30,7 @@ jobs:
   build-release:
     needs: [release-please]
     runs-on: macos-26
+    timeout-minutes: 60
     if: >-
       ${{ !cancelled() &&
           (needs.release-please.outputs.release_created == 'true' ||
@@ -54,9 +55,13 @@ jobs:
         with:
           xcode-version: latest-stable
 
+      # A failed test leaves the release without a binary and Homebrew on the old version.
+      - name: Test
+        run: swift test --force-resolved-versions
+
       - name: Build release binary
         run: |
-          swift build -c release --product mocker
+          swift build --force-resolved-versions -c release --product mocker
           strip .build/release/mocker
 
       - name: Create tarball
