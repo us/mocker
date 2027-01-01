@@ -27,13 +27,11 @@ struct IgnoredOptionsTests {
         #expect(try Run.parse(["alpine", "sh", "--mount", "x"]).ignoredOptions.isEmpty)
     }
 
-    @Test("compose up, down, create, run")
+    @Test("compose up, create, run")
     func compose() throws {
-        #expect(try ComposeUp.parse(["-d", "--build", "--force-recreate"]).ignoredOptions.isEmpty)
+        #expect(try ComposeUp.parse(["-d", "--build", "--force-recreate", "--pull", "missing"]).ignoredOptions.isEmpty)
         #expect(try ComposeUp.parse(["--no-start", "--scale", "web=3", "--remove-orphans", "--wait"]).ignoredOptions
             == ["--no-start", "--remove-orphans", "--scale", "--wait"])
-        #expect(try ComposeDown.parse(["-v"]).ignoredOptions.isEmpty)
-        #expect(try ComposeDown.parse(["--remove-orphans"]).ignoredOptions == ["--remove-orphans"])
         #expect(try ComposeCreate.parse(["--scale", "web=3"]).ignoredOptions == ["--scale"])
         #expect(try ComposeRun.parse(["--rm", "-e", "A=1", "--no-deps", "web"]).ignoredOptions.isEmpty)
         #expect(try ComposeRun.parse(["-u", "1000", "--cap-drop", "ALL", "--env-from-file", ".env", "web"]).ignoredOptions

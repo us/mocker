@@ -281,9 +281,12 @@ struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
     var ignoredOptions: [String] {
         var ignored: [String] = []
         if alwaysRecreateDeps { ignored.append("--always-recreate-deps") }
+        if !attachServices.isEmpty { ignored.append("--attach") }
+        if attachDependencies { ignored.append("--attach-dependencies") }
+        if !noAttach.isEmpty { ignored.append("--no-attach") }
         if noDeps { ignored.append("--no-deps") }
         if noStart { ignored.append("--no-start") }
-        if pullPolicy != nil { ignored.append("--pull") }
+        if pullPolicy != nil && pullPolicy != "missing" { ignored.append("--pull") }
         if removeOrphans { ignored.append("--remove-orphans") }
         if renewAnonVolumes { ignored.append("--renew-anon-volumes") }
         if !scale.isEmpty { ignored.append("--scale") }
@@ -345,7 +348,7 @@ struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
     }
 }
 
-struct ComposeDown: AsyncParsableCommand, IgnoresOptions {
+struct ComposeDown: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "down",
         abstract: "Stop and remove containers, networks"
@@ -365,14 +368,7 @@ struct ComposeDown: AsyncParsableCommand, IgnoresOptions {
     @Option(name: .long, help: "Remove images used by services (all|local)")
     var rmi: String?
 
-    var ignoredOptions: [String] {
-        var ignored: [String] = []
-        if removeOrphans { ignored.append("--remove-orphans") }
-        return ignored
-    }
-
     func run() async throws {
-        warnAboutIgnoredOptions()
         let (composeFile, project, projectDir) = try options.loadCompose()
         let config = MockerConfig()
         let removeImages = try Self.parseRemoveImages(rmi)
@@ -1087,7 +1083,7 @@ struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
         if !envFromFile.isEmpty { ignored.append("--env-from-file") }
         if !label.isEmpty { ignored.append("--label") }
         if name != nil { ignored.append("--name") }
-        if pullPolicy != nil { ignored.append("--pull") }
+        if pullPolicy != nil && pullPolicy != "missing" { ignored.append("--pull") }
         if removeOrphans { ignored.append("--remove-orphans") }
         if servicePorts { ignored.append("--service-ports") }
         if useAliases { ignored.append("--use-aliases") }
@@ -1409,7 +1405,6 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         if noEnvResolution { ignored.append("--no-env-resolution") }
         if noInterpolate { ignored.append("--no-interpolate") }
         if noNormalize { ignored.append("--no-normalize") }
-        if noPathResolution { ignored.append("--no-path-resolution") }
         if output != nil { ignored.append("--output") }
         if profiles { ignored.append("--profiles") }
         if resolveImageDigests { ignored.append("--resolve-image-digests") }
@@ -1566,7 +1561,7 @@ struct ComposeCreate: AsyncParsableCommand, IgnoresOptions {
 
     var ignoredOptions: [String] {
         var ignored: [String] = []
-        if pull != nil { ignored.append("--pull") }
+        if pull != nil && pull != "missing" { ignored.append("--pull") }
         if removeOrphans { ignored.append("--remove-orphans") }
         if !scale.isEmpty { ignored.append("--scale") }
         return ignored
