@@ -206,6 +206,31 @@ struct ComposeNetworkLifecycleTests {
         #expect(decision("proj-front") == .removeAndRecreate)
     }
 
+    @Test("A container is replaced when the image it was made from is another one now")
+    func imageChangeRecreates() throws {
+        let compose = try parse("""
+        services:
+          web:
+            image: web
+        """)
+        let service = compose.services["web"]!
+        func decision(madeFrom: String?, now: String?) -> ReconcileAction.Kind? {
+            ComposeOrchestrator.reconcileDecision(
+                observedContainers: [ObservedContainer(
+                    name: "proj-web-1", serviceName: "web", configHash: ComposeService.hash(of: service),
+                    network: "proj-default", imageDigest: madeFrom)],
+                composeFile: compose, projectName: "proj",
+                forceRecreate: false, noRecreate: false, imageIDs: now.map { ["web": $0] } ?? [:]
+            ).first?.kind
+        }
+
+        #expect(decision(madeFrom: "sha256:aaaa1111", now: "sha256:aaaa") == .keep)
+        #expect(decision(madeFrom: "sha256:aaaa", now: "sha256:bbbb") == .removeAndRecreate)
+        // From an earlier release, or with no image to be found: kept.
+        #expect(decision(madeFrom: nil, now: "sha256:bbbb") == .keep)
+        #expect(decision(madeFrom: "sha256:aaaa", now: nil) == .keep)
+    }
+
     @Test("Service names are written as root, and a failed write is reported", arguments: [Int32(0), 1])
     func hostsAreWrittenAsRoot(status: Int32) async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

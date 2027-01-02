@@ -93,23 +93,35 @@ public actor ComposeOrchestrator {
                     serviceName: container.labels["com.mocker.compose.service"] ?? "",
                     configHash: container.labels["com.mocker.compose.config-hash"],
                     network: container.labels["com.mocker.compose.network"],
+                    imageDigest: container.labels["com.mocker.compose.image"],
                     state: container.state
                 )
             } ?? []
+        let order = composeFile.serviceOrder()
+        // `--build` builds before the decision: only the new image tells what has to be replaced.
+        var built: Set<String> = []
+        if build && !noBuild {
+            for serviceName in order {
+                guard let service = composeFile.services[serviceName], service.build != nil else { continue }
+                try await prepareImage(service, forceBuild: true)
+                built.insert(serviceName)
+            }
+        }
+        let current = await localImageIDs(composeFile)
         let actions = Self.reconcileDecision(
             observedContainers: observed,
             composeFile: composeFile,
             projectName: projectName,
             forceRecreate: forceRecreate,
-            noRecreate: noRecreate
+            noRecreate: noRecreate,
+            imageIDs: current
         )
         // Everything that can fail for a typo, a Dockerfile or the network happens here, while
         // the containers that ran a minute ago are still there.
-        let order = composeFile.serviceOrder()
         let creating = Set(actions.filter { $0.kind == .noOp || $0.kind == .removeAndRecreate }.map(\.serviceName))
-        for serviceName in order where creating.contains(serviceName) {
+        for serviceName in order where creating.contains(serviceName) && !built.contains(serviceName) {
             guard let service = composeFile.services[serviceName] else { continue }
-            try await prepareImage(service, forceBuild: build, noBuild: noBuild)
+            try await prepareImage(service, noBuild: noBuild)
         }
 
         // Create networks
@@ -150,9 +162,11 @@ public actor ComposeOrchestrator {
 
         // After the volumes: a shared one is mounted by its directory, known once it exists.
         var configs: [String: ContainerConfig] = [:]
+        let imageIDs = await localImageIDs(composeFile)
         for serviceName in order where creating.contains(serviceName) {
             guard let service = composeFile.services[serviceName] else { continue }
-            configs[serviceName] = try makeConfig(service, composeFile: composeFile, detach: detach)
+            configs[serviceName] = try makeConfig(
+                service, composeFile: composeFile, detach: detach, imageID: imageIDs[serviceName])
         }
 
         let replaced = Set(actions.filter { $0.kind == .removeAndRecreate }.compactMap { action in
@@ -482,7 +496,12 @@ public actor ComposeOrchestrator {
         for serviceName in names {
             guard let svc = composeFile.services[serviceName] else { continue }
             try await prepareImage(svc)
-            configs.append((serviceName, try makeConfig(svc, composeFile: composeFile, detach: true)))
+        }
+        let imageIDs = await localImageIDs(composeFile)
+        for serviceName in names {
+            guard let svc = composeFile.services[serviceName] else { continue }
+            configs.append((serviceName, try makeConfig(
+                svc, composeFile: composeFile, detach: true, imageID: imageIDs[serviceName])))
         }
 
         // Stop and remove targets
@@ -683,8 +702,19 @@ public actor ComposeOrchestrator {
         }
     }
 
+    /// The ID of each service's image as it is stored now; none for one that is not there.
+    private func localImageIDs(_ composeFile: ComposeFile) async -> [String: String] {
+        let images = (try? await imageManager.list(enrich: false)) ?? []
+        return composeFile.services.compactMapValues { service in
+            let tag = service.buildTag(projectName: projectName)
+            // Pinned by digest, the reference is in the config hash already.
+            guard !tag.contains("@") else { return nil }
+            return images.first { ComposeService.imageMatches($0, tag: tag) }?.id
+        }
+    }
+
     private func makeConfig(
-        _ service: ComposeService, composeFile: ComposeFile, detach: Bool
+        _ service: ComposeService, composeFile: ComposeFile, detach: Bool, imageID: String?
     ) throws -> ContainerConfig {
         let containerName = "\(projectName)-\(service.name)-1"
 
@@ -717,6 +747,9 @@ public actor ComposeOrchestrator {
         // elements are spliced ahead of the command args.
         let exec = Self.resolveExec(entrypoint: service.entrypoint, command: service.command)
 
+        // Not part of the config hash: a container without it is kept, not recreated.
+        let imageLabel = imageID.map { ["com.mocker.compose.image": $0] } ?? [:]
+
         return ContainerConfig(
             name: containerName,
             image: imageName,
@@ -738,7 +771,7 @@ public actor ComposeOrchestrator {
                     // containers from earlier releases are not recreated.
                     "com.mocker.compose.network": resolvedNetworks.joined(separator: ","),
                 ]
-            ) { _, new in new },
+            ) { _, new in new }.merging(imageLabel) { _, new in new },
             workingDir: service.workingDir,
             hostname: service.hostname,
             restartPolicy: service.restart.flatMap { RestartPolicy(rawValue: $0) } ?? .no,
@@ -864,7 +897,8 @@ extension ComposeOrchestrator {
         composeFile: ComposeFile,
         projectName: String,
         forceRecreate: Bool,
-        noRecreate: Bool
+        noRecreate: Bool,
+        imageIDs: [String: String] = [:]
     ) -> [ReconcileAction] {
         composeFile.serviceOrder().compactMap { serviceName -> ReconcileAction? in
             guard let service = composeFile.services[serviceName] else { return nil }
@@ -890,7 +924,9 @@ extension ComposeOrchestrator {
                     // Also covers containers from a version that never recorded a network
                     // and never joined one: they need recreating to land on the project's.
                     kind = .removeAndRecreate
-                } else if let digest = obs.imageDigest, digest != service.image {
+                } else if let old = obs.imageDigest, let new = imageIDs[serviceName],
+                          // A listing may shorten the ID.
+                          !old.hasPrefix(new), !new.hasPrefix(old) {
                     kind = .removeAndRecreate
                 } else {
                     kind = obs.state == .running ? .keep : .start
