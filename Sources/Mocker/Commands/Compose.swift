@@ -1294,10 +1294,12 @@ struct ComposeStart: AsyncParsableCommand {
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
 
-        for c in targets {
-            _ = try? await engine.start(c.id)
+        // Reversed, the stop order starts a service after those it depends on.
+        for c in ComposeOrchestrator.stopOrder(targets, composeFile: composeFile).reversed().joined() {
+            _ = try await engine.start(c.id)
             print("Container \(c.name)  Started")
         }
+        await orchestrator.injectServiceHostnames()
     }
 }
 

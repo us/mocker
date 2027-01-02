@@ -753,9 +753,11 @@ public actor ContainerEngine {
 
         // No shortcut on an already running container: the runtime's start is idempotent,
         // and asking it is what surfaces an unreachable runtime instead of a silent success.
-        let (_, exitCode) = try await runCLI(["start", container.name])
+        let (output, exitCode) = try await runCLI(["start", container.name])
         guard exitCode == 0 else {
-            throw MockerError.operationFailed("failed to start container \(container.name)")
+            let reason = output.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw MockerError.operationFailed(
+                "failed to start container \(container.name)" + (reason.isEmpty ? "" : ": \(reason)"))
         }
 
         var updated = container

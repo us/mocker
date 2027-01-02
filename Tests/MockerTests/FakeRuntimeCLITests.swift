@@ -43,6 +43,7 @@ struct FakeRuntimeCLITests {
                       echo '[\(network)'"$(cat ../networks 2>/dev/null)]"
                     fi ;;
                   volume) echo '\(volumes)' ;;
+                  start) [ -e ../broken-start ] && { echo 'Error: no such kernel' >&2; exit 1; }; touch "./$2" ;;
                   stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
                   build) [ ! -e ../broken-build ] ;;
                   run) touch "./$3"; echo "$3" ;;
@@ -57,11 +58,13 @@ struct FakeRuntimeCLITests {
         func takeAllNames() throws { try Data().write(to: root.appendingPathComponent("foreign")) }
 
         /// A container mocker has on record; `service` makes it one of the Compose project `shop`.
-        func add(_ name: String, service: String? = nil, running: Bool = true, port: String? = nil) async throws {
+        func add(_ name: String, service: String? = nil, running: Bool = true, port: String? = nil,
+                 labels extra: [String: String] = [:]) async throws {
             let labels = service.map { ["com.mocker.compose.project": "shop", "com.mocker.compose.service": $0] }
             try await store.save(ContainerInfo(
                 id: name, name: name, image: "alpine", state: running ? .running : .exited, status: "", created: .now,
-                ports: port.map { [try PortMapping.parse($0)] } ?? [], labels: labels ?? [:]))
+                ports: port.map { [try PortMapping.parse($0)] } ?? [],
+                labels: (labels ?? [:]).merging(extra) { _, new in new }))
             if running { try Data().write(to: live.appendingPathComponent(name)) }
         }
 
@@ -78,6 +81,8 @@ struct FakeRuntimeCLITests {
         }
 
         func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
+
+        func breakStart() throws { try Data().write(to: root.appendingPathComponent("broken-start")) }
 
         /// The runtime refuses to stop or delete.
         func jam() throws { try Data().write(to: root.appendingPathComponent("stuck")) }
@@ -229,6 +234,37 @@ struct FakeRuntimeCLITests {
             #expect(up.code != 0)
             #expect(up.err.contains("failed to stop container shop-web-1"), "\(up.err)")
             #expect(try m.calls.contains { $0.hasPrefix("run") } == false)
+        }
+    }
+
+    @Test("a stopped service that does not start fails the command", arguments: ["up", "start"])
+    func composeStartFails(command: String) async throws {
+        try await machine { m in
+            let file = "services:\n  web: {image: web}\n"
+            try m.compose(file)
+            // Stopped and made from this file, so `up` only starts it.
+            let service = try #require(try ComposeFile.parse(file).services["web"])
+            try await m.add(
+                "shop-web-1", service: "web", running: false,
+                labels: ["com.mocker.compose.config-hash": ComposeService.hash(of: service),
+                         "com.mocker.compose.network": "shop-default"])
+            try m.breakStart()
+            let failed = try m.mocker("compose", command)
+            #expect(failed.code != 0)
+            #expect(failed.err.contains("shop-web-1"), "\(failed.err)")
+            #expect(!failed.out.contains("Started"))
+            #expect(try m.calls.contains("start shop-web-1"))
+        }
+    }
+
+    @Test("compose start starts a service after those it depends on")
+    func composeStartOrder() async throws {
+        try await machine { m in
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web, depends_on: [db]}\n")
+            try await m.add("shop-web-1", service: "web", running: false)
+            try await m.add("shop-db-1", service: "db", running: false)
+            #expect(try m.mocker("compose", "start").out
+                == "Container shop-db-1  Started\nContainer shop-web-1  Started\n")
         }
     }
 

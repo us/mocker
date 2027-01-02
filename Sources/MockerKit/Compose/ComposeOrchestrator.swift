@@ -164,7 +164,7 @@ public actor ComposeOrchestrator {
         }
 
         // Start services in dependency order
-        var startedContainers: [(serviceName: String, info: ContainerInfo)] = []
+        var changed = false
 
         for action in actions {
             let serviceName = action.serviceName
@@ -177,22 +177,19 @@ public actor ComposeOrchestrator {
                 // or crashed) — start the existing container instead of recreating it.
                 // This mirrors Docker Compose: a no-op reconcile still starts stopped
                 // containers, it just doesn't recreate them.
-                if let existing = observed.first(where: { $0.serviceName == serviceName }),
-                   let started = try? await engine.start(existing.name) {
-                    events.append(.containerRunning(started.name))
+                if let existing = observed.first(where: { $0.serviceName == serviceName }) {
+                    events.append(.containerRunning(try await engine.start(existing.name).name))
+                    changed = true
                 }
             case .noOp, .removeAndRecreate:
                 guard let config = configs[serviceName] else { continue }
-                let info = try await engine.run(config)
-                startedContainers.append((serviceName: serviceName, info: info))
+                _ = try await engine.run(config)
+                changed = true
                 events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
             }
         }
 
-        // Inject inter-service hostnames into /etc/hosts of each container.
-        // All containers share the same vmnet subnet and can reach each other by IP.
-        // We add /etc/hosts entries so service names resolve (e.g. "db" → 192.168.64.6).
-        await injectServiceHostnames(startedContainers)
+        if changed { await injectServiceHostnames() }
 
         return events
     }
@@ -492,13 +489,11 @@ public actor ComposeOrchestrator {
         events += try await stopAndRemove(targets, composeFile: composeFile)
 
         // Recreate services
-        var restarted: [(serviceName: String, info: ContainerInfo)] = []
         for (serviceName, config) in configs {
-            let info = try await engine.run(config)
-            restarted.append((serviceName: serviceName, info: info))
+            _ = try await engine.run(config)
             events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
         }
-        await injectServiceHostnames(restarted)
+        await injectServiceHostnames()
 
         return events
     }
@@ -561,27 +556,28 @@ public actor ComposeOrchestrator {
         return events
     }
 
-    /// Inject other services' IPs into /etc/hosts of each just-started container.
-    /// This enables service-name DNS resolution (e.g. "db:5432") in compose projects.
-    private func injectServiceHostnames(_ containers: [(serviceName: String, info: ContainerInfo)]) async {
-        // Peers are every project container, so a partial `up` or `restart` still
-        // resolves the services it kept running.
-        let peers = (try? await ps())?.filter(\.state.isActive).map {
+    /// Write the other services' names and addresses into /etc/hosts of every running project
+    /// container, so that service names resolve (e.g. "db:5432"). The running ones too: a service
+    /// that was started or created again may have a new address.
+    public func injectServiceHostnames() async {
+        let running = ((try? await ps()) ?? []).filter(\.state.isActive).map {
             (serviceName: $0.labels["com.mocker.compose.service"] ?? "", info: $0)
-        } ?? containers
+        }
+        // One per service: its own container before any other that carries the label.
+        var seen = Set<String>()
+        let peers = (running.filter { $0.info.name == "\(projectName)-\($0.serviceName)-1" } + running)
+            .filter { seen.insert($0.serviceName).inserted }
+            .sorted { $0.serviceName < $1.serviceName }
+        let services = Set(running.map(\.serviceName))
 
-        for target in containers where !target.info.networkAddress.isEmpty {
-            // Build args array for safe execution — no shell interpolation
-            // Each entry is passed as a separate argument to avoid injection
-            var hostsContent = ""
-            for svc in peers where svc.serviceName != target.serviceName {
-                if let address = Self.hostsAddress(of: svc.info, for: target.info) {
-                    hostsContent += "\(address) \(svc.serviceName)\n"
-                }
+        for target in running where !target.info.networkAddress.isEmpty {
+            let entries = peers.compactMap { peer -> (address: String, name: String)? in
+                guard peer.serviceName != target.serviceName,
+                      let address = Self.hostsAddress(of: peer.info, for: target.info) else { return nil }
+                return (address, peer.serviceName)
             }
-            guard !hostsContent.isEmpty else { continue }
 
-            if await Self.appendToHosts(hostsContent, containerID: target.info.id) { continue }
+            if await Self.writeHosts(entries, services: services, containerID: target.info.id) { continue }
             // A container that has already done its work needs no names.
             let current = (try? await ps())?.first { $0.id == target.info.id }
             guard current?.state.isActive == true else { continue }
@@ -590,30 +586,60 @@ public actor ComposeOrchestrator {
         }
     }
 
-    /// Append lines to a container's `/etc/hosts`. `tee -a`, so that no shell reads the names.
-    /// As user 0: the file is root's, and `exec` would otherwise run as the image's user.
-    static func appendToHosts(
-        _ lines: String, containerID: String, cli: String = CLIResolver.resolve()
+    /// Ends each line mocker writes, so that the next write replaces it.
+    private static let hostsMarker = " # mocker"
+
+    /// `/etc/hosts` with mocker's lines replaced by `entries`. Releases before the marker wrote
+    /// a bare "address service", which would win over the new line, so those go too.
+    nonisolated static func hostsFile(
+        _ current: String, entries: [(address: String, name: String)], services: Set<String>
+    ) -> String {
+        let names = services.union(entries.map(\.name))
+        var lines = current.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if lines.last == "" { lines.removeLast() }
+        lines.removeAll { line in
+            let words = line.split(separator: " ")
+            return line.hasSuffix(hostsMarker) || (words.count == 2 && names.contains(String(words[1])))
+        }
+        lines += entries.map { "\($0.address) \($0.name)\(hostsMarker)" }
+        return lines.map { $0 + "\n" }.joined()
+    }
+
+    /// Replace mocker's lines in a running container's `/etc/hosts`. `cat` and `tee`, so that no
+    /// shell reads the names. A file that could not be read is never written.
+    static func writeHosts(
+        _ entries: [(address: String, name: String)], services: Set<String>, containerID: String,
+        cli: String = CLIResolver.resolve()
     ) async -> Bool {
+        guard let current = await asRoot(["cat", "--", "/etc/hosts"], in: containerID, cli: cli) else { return false }
+        let wanted = hostsFile(current, entries: entries, services: services)
+        if wanted == current { return true }
+        return await asRoot(["tee", "--", "/etc/hosts"], in: containerID, input: wanted, cli: cli) != nil
+    }
+
+    /// Run a command in a container and return its output, `nil` when it fails.
+    /// As user 0: /etc/hosts is root's, and `exec` would otherwise run as the image's user.
+    private static func asRoot(
+        _ command: [String], in containerID: String, input: String = "", cli: String
+    ) async -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: cli)
-        process.arguments = ["exec", "-i", "--user", "0", containerID, "tee", "-a", "--", "/etc/hosts"]
-        let input = Pipe()
-        process.standardInput = input
-        process.standardOutput = FileHandle.nullDevice
+        process.arguments = ["exec", "-i", "--user", "0", containerID] + command
+        let (stdin, stdout) = (Pipe(), Pipe())
+        process.standardInput = stdin
+        process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
-        return await withCheckedContinuation { continuation in
-            // Set before `run`: a command that ends at once would not be noticed afterwards.
-            process.terminationHandler = { continuation.resume(returning: $0.terminationStatus == 0) }
-            do {
-                try process.run()
-                try? input.fileHandleForWriting.write(contentsOf: Data(lines.utf8))
-                input.fileHandleForWriting.closeFile()
-            } catch {
-                process.terminationHandler = nil
-                continuation.resume(returning: false)
-            }
+        do {
+            try process.run()
+        } catch {
+            return nil
         }
+        // ponytail: the input is written before the output is read; a hosts file fits the pipe.
+        try? stdin.fileHandleForWriting.write(contentsOf: Data(input.utf8))
+        try? stdin.fileHandleForWriting.close()
+        let output = stdout.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return process.terminationStatus == 0 ? String(decoding: output, as: UTF8.self) : nil
     }
 
     /// Pull or build what the service runs from.
