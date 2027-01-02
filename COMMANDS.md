@@ -1090,7 +1090,7 @@ mocker compose logs [OPTIONS] [SERVICE]
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--follow` | | Follow log output |
+| `--follow` | `-f` | Follow log output (`-f` before a `.yml` or `.yaml` name still names the Compose file) |
 | `--dry-run` | | Execute command in dry run mode |
 | `--index` | | Show logs for a specific container index |
 | `--no-color` | | Produce monochrome output |
@@ -1266,7 +1266,7 @@ mocker compose rm [OPTIONS] [SERVICE...]
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--force` | | Accepted; mocker never asks. Running containers stay, add `--stop` to remove them |
+| `--force` | `-f` | Accepted; mocker never asks. Running containers stay, add `--stop` to remove them |
 | `--stop` | `-s` | Stop the containers, if required, before removing |
 | `--volumes` | `-v` | No effect: mocker does not create anonymous volumes, so there is nothing to remove. Warns rather than reporting a cleanup it did not do |
 | `--dry-run` | | Execute command in dry run mode |

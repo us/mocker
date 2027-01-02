@@ -23,6 +23,37 @@ enum ComposeArgNormalizer {
     /// Valueless global flags Docker also accepts before the subcommand.
     private static let boolFlags: Set<String> = ["--dry-run"]
 
+    /// Subcommands in which Docker reads `-f` as their own flag, with the short flags it
+    /// can be combined with. Everywhere else `-f` is the Compose file.
+    private static let shortFlags: [String: [Character: String]] = [
+        "logs": ["f": "--follow", "t": "--timestamps"],
+        "rm": ["f": "--force", "s": "--stop", "v": "--volumes"],
+    ]
+
+    /// `logs -f` follows and `rm -f` forces. A file name after `-f` keeps it the Compose file,
+    /// as mocker has always read it there.
+    private static func expandShortF(_ args: ArraySlice<String>, after subcommand: String) -> [String] {
+        guard let flags = shortFlags[subcommand] else { return Array(args) }
+        var result: [String] = []
+        for index in args.indices {
+            let token = args[index]
+            if token == "--" { return result + args[index...] }
+            let next = index + 1 < args.endIndex ? args[index + 1] : ""
+            let namesFile = token == "-f" && (next == "-" || next.hasSuffix(".yml") || next.hasSuffix(".yaml"))
+            let letters = token.dropFirst().prefix { flags[$0] != nil }
+            let rest = token.dropFirst(1 + letters.count)
+            // `-n` takes a value, so in `logs` it may end the group.
+            guard !namesFile, token.hasPrefix("-"), letters.contains("f"),
+                  rest.isEmpty || (subcommand == "logs" && rest.first == "n") else {
+                result.append(token)
+                continue
+            }
+            result += letters.compactMap { flags[$0] }
+            if !rest.isEmpty { result.append("-\(rest)") }
+        }
+        return result
+    }
+
     static func reorder(_ args: [String]) -> [String] {
         guard args.first == "compose" else { return args }
 
@@ -82,7 +113,7 @@ enum ComposeArgNormalizer {
         result.append(args[subIdx])
         result.append(contentsOf: relocated)
         if subIdx + 1 < args.count {
-            result.append(contentsOf: args[(subIdx + 1)...])
+            result.append(contentsOf: expandShortF(args[(subIdx + 1)...], after: args[subIdx]))
         }
         return result
     }
