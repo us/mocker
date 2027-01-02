@@ -1,7 +1,7 @@
 import ArgumentParser
 import MockerKit
 
-struct Exec: AsyncParsableCommand {
+struct Exec: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         abstract: "Execute a command in a running container",
         discussion: "Usage: mocker exec [OPTIONS] CONTAINER COMMAND [ARG...]"
@@ -46,7 +46,15 @@ struct Exec: AsyncParsableCommand {
         }
     }
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if detachKeys != nil { ignored.append("--detach-keys") }
+        if privileged { ignored.append("--privileged") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
         let status = try await engine.exec(

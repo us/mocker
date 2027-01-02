@@ -516,7 +516,7 @@ struct ComposePS: AsyncParsableCommand {
     }
 }
 
-struct ComposeLogs: AsyncParsableCommand {
+struct ComposeLogs: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "logs",
         abstract: "View output from containers"
@@ -543,7 +543,7 @@ struct ComposeLogs: AsyncParsableCommand {
     var since: String?
 
     @Option(name: [.customShort("n"), .long], help: "Number of lines to show from the end of the logs")
-    var tail: String?
+    var tail: TailCount?
 
     @Flag(name: .shortAndLong, help: "Show timestamps")
     var timestamps = false
@@ -551,7 +551,17 @@ struct ComposeLogs: AsyncParsableCommand {
     @Option(name: .long, help: "Show logs before a timestamp")
     var until: String?
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if index != nil { ignored.append("--index") }
+        if since != nil { ignored.append("--since") }
+        if timestamps { ignored.append("--timestamps") }
+        if until != nil { ignored.append("--until") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let (composeFile, project, projectDir) = try options.loadCompose()
         let config = MockerConfig()
         if let service { try composeFile.validateServiceNames([service]) }
@@ -579,9 +589,9 @@ struct ComposeLogs: AsyncParsableCommand {
 
         for container in targets {
             if follow {
-                try await engine.followLogs(container.id)
+                try await engine.followLogs(container.id, tail: tail?.lines)
             } else {
-                for line in try await engine.logs(container.id) { print(line) }
+                for line in try await engine.logs(container.id, tail: tail?.lines) { print(line) }
             }
         }
     }
@@ -685,7 +695,7 @@ struct ComposeRestart: AsyncParsableCommand {
 
 // MARK: - Compose Build
 
-struct ComposeBuildCommand: AsyncParsableCommand {
+struct ComposeBuildCommand: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "build",
         abstract: "Build or rebuild services"
@@ -735,7 +745,23 @@ struct ComposeBuildCommand: AsyncParsableCommand {
     @Argument(help: "Services to build (builds all if omitted)")
     var services: [String] = []
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if builder != nil { ignored.append("--builder") }
+        if check { ignored.append("--check") }
+        if memory != nil { ignored.append("--memory") }
+        if printBakeFile { ignored.append("--print") }
+        if provenance != nil && provenance != "false" { ignored.append("--provenance") }
+        if pull { ignored.append("--pull") }
+        if pushAfterBuild { ignored.append("--push") }
+        if sbom != nil && sbom != "false" { ignored.append("--sbom") }
+        if ssh != nil { ignored.append("--ssh") }
+        if withDependencies { ignored.append("--with-dependencies") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let (composeFile, project, projectDir) = try options.loadCompose()
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)

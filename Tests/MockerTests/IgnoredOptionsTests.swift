@@ -51,4 +51,24 @@ struct IgnoredOptionsTests {
         #expect(try Build.parse(["-t", "a", "--load", "--provenance=false", "."]).ignoredOptions.isEmpty)
         #expect(try Build.parse(["--secret", "id=a", "--push", "."]).ignoredOptions == ["--push", "--secret"])
     }
+
+    @Test("logs, exec, update, network connect, compose logs and build")
+    func others() throws {
+        #expect(try Logs.parse(["-f", "--tail", "5", "web"]).ignoredOptions.isEmpty)
+        #expect(try Logs.parse(["--since", "1h", "-t", "web"]).ignoredOptions == ["--since", "--timestamps"])
+        #expect(try Exec.parse(["--privileged", "web", "ls"]).ignoredOptions == ["--privileged"])
+        #expect(try Update.parse(["--restart", "always", "web"]).ignoredOptions == ["--restart"])
+        #expect(try NetworkConnect.parse(["--alias", "db", "net", "web"]).ignoredOptions == ["--alias"])
+        #expect(try ComposeLogs.parse(["--tail", "5", "--since", "1h"]).ignoredOptions == ["--since"])
+        #expect(try ComposeBuildCommand.parse(["--no-cache", "--build-arg", "A=1"]).ignoredOptions.isEmpty)
+        #expect(try ComposeBuildCommand.parse(["--push", "--ssh", "default"]).ignoredOptions == ["--push", "--ssh"])
+    }
+
+    @Test("--tail takes all and a number below zero as every line")
+    func tail() throws {
+        #expect(try Logs.parse(["--tail", "5", "web"]).tail?.lines == 5)
+        #expect(try Logs.parse(["--tail=-1", "web"]).tail == TailCount(argument: "all"))
+        #expect(try ComposeLogs.parse(["--tail", "all"]).tail?.lines == nil)
+        #expect(throws: (any Error).self) { try Logs.parse(["--tail", "x", "web"]) }
+    }
 }
