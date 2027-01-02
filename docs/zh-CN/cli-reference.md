@@ -821,7 +821,7 @@ Server:
  Server Version: 0.1.0
  Storage Driver: json-file
  Operating System: macOS Version 26.0
- Architecture: arm64
+ Architecture: aarch64
  CPUs: 12
  Total Memory: 24.00GiB
  Docker Root Dir: /Users/you/.mocker
