@@ -37,3 +37,32 @@ jobs:
 
       - name: Test
         run: swift test --force-resolved-versions
+
+      # The stand-in runtime of the tests takes any argument. Apple's own CLI, unpacked and never
+      # installed or started, says in its help which verbs and flags exist.
+      - name: Apple container CLI
+        uses: actions/cache@v6
+        with:
+          path: apple-container
+          key: apple-container-${{ hashFiles('.github/apple-container.sha256') }}
+
+      - name: Check the arguments against Apple's CLI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # One line per release: SHA-256 of its unsigned package, then the version.
+          while read -r sha version; do
+            dir="$PWD/apple-container/$version"
+            if [ ! -x "$dir/Payload/bin/container" ]; then
+              rm -rf "$dir"
+              gh release download "$version" --repo apple/container \
+                --pattern container-installer-unsigned.pkg --output "$RUNNER_TEMP/$version.pkg"
+              echo "$sha  $RUNNER_TEMP/$version.pkg" | shasum -a 256 -c -
+              mkdir -p apple-container
+              pkgutil --expand-full "$RUNNER_TEMP/$version.pkg" "$dir"
+            fi
+            echo "::group::container $version"
+            MOCKER_CHECK_CLI="$dir/Payload/bin/container" \
+              swift test --force-resolved-versions --skip-build --filter FakeRuntimeCLITests.appleCLI
+            echo "::endgroup::"
+          done < .github/apple-container.sha256
