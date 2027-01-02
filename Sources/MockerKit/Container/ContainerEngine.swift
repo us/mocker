@@ -72,7 +72,8 @@ public actor ContainerEngine {
         let assignedID = output.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Fetch real state from the container CLI
-        let info = try await fetchContainerInfo(id: assignedID, name: name, config: containerConfig)
+        var info = try await fetchContainerInfo(id: assignedID, name: name, config: containerConfig)
+        info.rm = containerConfig.rm ? true : nil
         try await store.save(info)
 
         // Ports are now published natively by the container runtime (see
@@ -99,7 +100,10 @@ public actor ContainerEngine {
             }
             throw MockerError.operationFailed("no free container name found, give one with --name")
         }
-        if try await store.find(name) != nil { throw MockerError.containerAlreadyExists(name) }
+        if let old = try await store.find(name) {
+            guard old.rm == true, let live = await liveIDs(), try await reconcile(old, liveIDs: live) == nil
+            else { throw MockerError.containerAlreadyExists(name) }
+        }
         if await runtimeHas(name) { throw MockerError.containerAlreadyExists(name) }
         return name
     }
@@ -264,9 +268,11 @@ public actor ContainerEngine {
     public func list(all: Bool = false) async throws -> [ContainerInfo] {
         var containers = try await store.listAll()
         if let liveIDs = await liveIDs() {
-            for i in containers.indices {
-                containers[i] = try await reconcile(containers[i], liveIDs: liveIDs)
+            var known: [ContainerInfo] = []
+            for container in containers {
+                if let current = try await reconcile(container, liveIDs: liveIDs) { known.append(current) }
             }
+            containers = known
         }
 
         if all {
@@ -789,7 +795,10 @@ public actor ContainerEngine {
     private func resolve(_ identifier: String, liveIDs: Set<String>?) async throws -> ContainerInfo {
         guard let container = try await store.find(identifier) else { throw MockerError.containerNotFound(identifier) }
         guard let liveIDs else { return container }
-        return try await reconcile(container, liveIDs: liveIDs)
+        guard let current = try await reconcile(container, liveIDs: liveIDs) else {
+            throw MockerError.containerNotFound(identifier)
+        }
+        return current
     }
 
     /// Names and IDs of running containers, or `nil` when the runtime could not be
@@ -800,8 +809,13 @@ public actor ContainerEngine {
     }
 
     /// Apply the runtime's running set to a stored container and persist any change.
-    private func reconcile(_ container: ContainerInfo, liveIDs: Set<String>) async throws -> ContainerInfo {
+    /// - Returns: `nil` for a `--rm` container that has exited: the runtime has deleted it, so its record goes too.
+    private func reconcile(_ container: ContainerInfo, liveIDs: Set<String>) async throws -> ContainerInfo? {
         let updated = Self.reconciled(container, liveIDs: liveIDs)
+        if updated.rm == true, !updated.state.isActive {
+            try await store.delete(container.id)
+            return nil
+        }
         if updated.state != container.state { try await store.save(updated) }
         return updated
     }

@@ -403,6 +403,26 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("a detached --rm container is forgotten once it has exited, and its name is free")
+    func detachedRm() async throws {
+        try await machine { m in
+            func exits(_ name: String) throws {
+                try FileManager.default.removeItem(at: m.root.appendingPathComponent("live/" + name))
+            }
+            #expect(try m.mocker("run", "-d", "--rm", "--name", "job", "alpine").code == 0)
+            #expect(try m.mocker("run", "-d", "--rm", "--name", "job", "alpine").code != 0)
+            try exits("job")
+            let again = try m.mocker("run", "-d", "--rm", "--name", "job", "alpine")
+            #expect(again.code == 0, "\(again.err)")
+
+            #expect(try m.mocker("run", "-d", "--name", "kept", "alpine").code == 0)
+            try exits("job")
+            try exits("kept")
+            #expect(try m.mocker("ps", "-a").code == 0)
+            #expect(try await m.recorded() == ["kept"])
+        }
+    }
+
     @Test("run never takes the name of a container that mocker did not make")
     func generatedName() async throws {
         try await machine { m in

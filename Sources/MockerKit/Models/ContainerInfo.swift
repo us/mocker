@@ -20,6 +20,8 @@ public struct ContainerInfo: Codable, Sendable, Identifiable {
     /// Memory limit in bytes reported by the runtime (`configuration.resources.memoryInBytes`).
     /// `nil` when the container has no explicit limit (runtime default).
     public var memoryBytes: UInt64?
+    /// Started detached with `--rm`: the runtime deletes it when it exits, and so does mocker.
+    public var rm: Bool?
 
     public init(
         id: String,
