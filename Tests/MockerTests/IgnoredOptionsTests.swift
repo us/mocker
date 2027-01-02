@@ -6,7 +6,7 @@ struct IgnoredOptionsTests {
     @Test("run names what would otherwise be believed")
     func run() throws {
         let given = [
-            "--mount", "type=bind,source=/a,target=/b", "--sysctl", "a=1", "--ulimit", "nofile=1",
+            "--sysctl", "a=1", "--ulimit", "nofile=1",
             "--no-healthcheck", "--log-opt", "max-size=1m", "--pids-limit", "5", "--restart", "always",
             "--hostname", "db", "--pull", "always",
         ]
@@ -24,7 +24,7 @@ struct IgnoredOptionsTests {
 
     @Test("run does not read the container's own command as options")
     func runCommand() throws {
-        #expect(try Run.parse(["alpine", "sh", "--mount", "x"]).ignoredOptions.isEmpty)
+        #expect(try Run.parse(["alpine", "sh", "--sysctl", "x"]).ignoredOptions.isEmpty)
     }
 
     @Test("compose up, create, run")

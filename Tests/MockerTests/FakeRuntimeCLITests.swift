@@ -146,6 +146,19 @@ struct FakeRuntimeCLITests {
         try await test(machine)
     }
 
+    @Test("run --mount reaches the runtime, and a mount that cannot be made starts nothing")
+    func runMount() async throws {
+        try await machine { m in
+            let run = try m.mocker("run", "-d", "--name", "web", "--mount", "type=volume,src=data,dst=/data,ro", "alpine")
+            #expect(run.code == 0, "\(run.err)")
+            #expect(try m.calls.contains { $0.hasPrefix("run ") && $0.contains("-v data:/data:ro") })
+            let missing = try m.mocker("run", "-d", "--name", "db", "--mount", "type=bind,src=/no/such,dst=/data", "alpine")
+            #expect(missing.code != 0)
+            #expect(missing.err.contains("/no/such"), "\(missing.err)")
+            #expect(try m.calls.contains { $0.contains("--name db") } == false)
+        }
+    }
+
     @Test("stop goes on after a name that fails, and one that has already stopped is no failure")
     func stop() async throws {
         try await machine { m in
