@@ -1,4 +1,5 @@
 import Foundation
+import NIOPosix
 import Testing
 
 @testable import MockerKit
@@ -49,26 +50,42 @@ struct DockerAPIServerTests {
     // MARK: - Socket safety (lstat preflight)
 
     @Test("prepareSocketPath refuses to unlink a non-socket file (no clobbering regular files/symlinks)")
-    func refusesNonSocket() throws {
+    func refusesNonSocket() async throws {
         let path = NSTemporaryDirectory() + "mocker-test-regular-\(getpid()).file"
         FileManager.default.createFile(atPath: path, contents: Data("not a socket".utf8))
         defer { try? FileManager.default.removeItem(atPath: path) }
-        #expect(throws: (any Error).self) {
-            try DockerAPIServer.prepareSocketPath(path)
+        await #expect(throws: (any Error).self) {
+            try await DockerAPIServer.prepareSocketPath(path)
         }
         // the regular file must still be there (we refused to remove it)
         #expect(FileManager.default.fileExists(atPath: path))
     }
 
     @Test("prepareSocketPath creates a 0700 parent dir and tolerates a missing socket")
-    func createsParentDir() throws {
+    func createsParentDir() async throws {
         let dir = NSTemporaryDirectory() + "mocker-test-sock-dir-\(getpid())"
         let path = dir + "/docker.sock"
         defer { try? FileManager.default.removeItem(atPath: dir) }
-        try DockerAPIServer.prepareSocketPath(path)  // must not throw when nothing is there
+        try await DockerAPIServer.prepareSocketPath(path)  // must not throw when nothing is there
         #expect(FileManager.default.fileExists(atPath: dir))
         let perms = (try FileManager.default.attributesOfItem(atPath: dir)[.posixPermissions]) as? NSNumber
         #expect(perms?.int16Value == 0o700)
+    }
+
+    @Test("prepareSocketPath leaves a socket alone while a process listens on it, and removes a stale one")
+    func refusesSocketInUse() async throws {
+        let path = NSTemporaryDirectory() + "mocker-\(getpid()).sock"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        let listener = try await ServerBootstrap(group: .singletonMultiThreadedEventLoopGroup)
+            .bind(unixDomainSocketPath: path).get()
+        await #expect(throws: DockerAPIError.self) {
+            try await DockerAPIServer.prepareSocketPath(path)
+        }
+        #expect(FileManager.default.fileExists(atPath: path))
+
+        try await listener.close()
+        try await DockerAPIServer.prepareSocketPath(path)
+        #expect(!FileManager.default.fileExists(atPath: path))
     }
 
     // MARK: - Docker list-item mappers (shapes differ from inspect — wrong types break docker ps)

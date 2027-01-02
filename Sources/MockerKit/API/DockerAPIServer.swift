@@ -34,7 +34,7 @@ public final class DockerAPIServer: @unchecked Sendable {
     }
 
     public func run() async throws {
-        try Self.prepareSocketPath(socketPath)
+        try await Self.prepareSocketPath(socketPath)
         let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
         self.group = group
         let version = mockerVersion, engine = self.engine, images = self.images
@@ -61,8 +61,9 @@ public final class DockerAPIServer: @unchecked Sendable {
     }
 
     /// Safe stale-socket cleanup: create the parent dir 0700, and unlink an existing path ONLY if
-    /// it is a socket owned by the current user (lstat — never follows a symlink).
-    static func prepareSocketPath(_ path: String) throws {
+    /// it is a socket owned by the current user (lstat — never follows a symlink) that nobody
+    /// answers on.
+    static func prepareSocketPath(_ path: String) async throws {
         let dir = (path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(
             atPath: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -71,6 +72,12 @@ public final class DockerAPIServer: @unchecked Sendable {
             let isSocket = (st.st_mode & S_IFMT) == S_IFSOCK
             guard isSocket, st.st_uid == getuid() else {
                 throw DockerAPIError(message: "refusing to remove non-socket or non-owned file at \(path)")
+            }
+            if let other = try? await ClientBootstrap(group: .singletonMultiThreadedEventLoopGroup)
+                .connect(unixDomainSocketPath: path).get() {
+                try? await other.close()
+                throw DockerAPIError(
+                    message: "another process is listening on \(path); stop it, or choose another path with --socket")
             }
             unlink(path)
         }
