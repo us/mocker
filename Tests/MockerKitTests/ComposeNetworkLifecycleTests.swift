@@ -211,19 +211,45 @@ struct ComposeNetworkLifecycleTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        // Stands in for Apple's `container`: keeps its arguments and its input.
+        // Stands in for Apple's `container`: keeps its arguments and what `tee` is given.
         let cli = dir.appendingPathComponent("container").path
-        try "#!/bin/sh\necho \"$@\" > '\(dir.path)/args'\ncat > '\(dir.path)/input'\nexit \(status)\n"
-            .write(toFile: cli, atomically: true, encoding: .utf8)
+        try """
+            #!/bin/sh
+            cd '\(dir.path)'
+            echo "$@" >> args
+            case "$6" in
+              cat) echo '127.0.0.1 localhost' ;;
+              tee) cat > input ;;
+            esac
+            exit \(status)
+            """.write(toFile: cli, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cli)
 
-        let written = await ComposeOrchestrator.appendToHosts("10.0.0.2 db\n", containerID: "proj-web-1", cli: cli)
+        func write(_ cli: String) async -> Bool {
+            await ComposeOrchestrator.writeHosts(
+                [("10.0.0.2", "db")], services: ["db", "web"], containerID: "proj-web-1", cli: cli)
+        }
+        #expect(await write(cli) == (status == 0))
 
-        #expect(written == (status == 0))
-        #expect(try String(contentsOfFile: dir.path + "/args", encoding: .utf8)
-            == "exec -i --user 0 proj-web-1 tee -a -- /etc/hosts\n")
-        #expect(try String(contentsOfFile: dir.path + "/input", encoding: .utf8) == "10.0.0.2 db\n")
-        #expect(await ComposeOrchestrator.appendToHosts("x\n", containerID: "c", cli: dir.path + "/missing") == false)
+        let args = try String(contentsOfFile: dir.path + "/args", encoding: .utf8)
+        let read = "exec -i --user 0 proj-web-1 cat -- /etc/hosts\n"
+        // A file that cannot be read is not written over.
+        #expect(args == (status == 0 ? read + "exec -i --user 0 proj-web-1 tee -- /etc/hosts\n" : read))
+        if status == 0 {
+            #expect(try String(contentsOfFile: dir.path + "/input", encoding: .utf8)
+                == "127.0.0.1 localhost\n10.0.0.2 db # mocker\n")
+        }
+        #expect(await write(dir.path + "/missing") == false)
+    }
+
+    @Test("mocker's lines in /etc/hosts are replaced, not added to")
+    func hostsLinesAreReplaced() {
+        // A bare "address service" is what earlier releases wrote.
+        let current = "127.0.0.1 localhost\n10.0.0.9 db\n10.0.0.8 gone # mocker\n10.1.1.1 extra\n"
+        let entries = [(address: "10.0.0.2", name: "db")]
+        let once = ComposeOrchestrator.hostsFile(current, entries: entries, services: ["db", "web"])
+        #expect(once == "127.0.0.1 localhost\n10.1.1.1 extra\n10.0.0.2 db # mocker\n")
+        #expect(ComposeOrchestrator.hostsFile(once, entries: entries, services: ["db", "web"]) == once)
     }
 
     @Test("Hosts entries use the address on a shared network and skip isolated peers")
