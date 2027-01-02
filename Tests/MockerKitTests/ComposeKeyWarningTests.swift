@@ -91,7 +91,6 @@ struct ComposeKeyWarningTests {
             "deploy.replicas is ignored, one container is started (web)",
             "deploy.resources.limits.pids is ignored (web)",
             "deploy.resources.reservations is ignored (web)",
-            "env_file is ignored, its variables are missing in the container (db)",
             "healthcheck is ignored, nothing waits for it (db, web)",
             "networks.front.aliases is ignored (web)",
             "restart is ignored, a container that stops is not started again (web)",
@@ -103,26 +102,26 @@ struct ComposeKeyWarningTests {
     @Test("merged files warn once, and only for the services that are started")
     func mergedAndFiltered() throws {
         let merged = ComposeFile.merge([
-            try ComposeFile.parse("services: {web: {image: web, user: a}, job: {image: job, init: true}}"),
-            try ComposeFile.parse("services: {web: {user: b}}"),
+            try ComposeFile.parse("services: {web: {image: web, tmpfs: /a}, job: {image: job, init: true}}"),
+            try ComposeFile.parse("services: {web: {tmpfs: /b}}"),
         ])
         #expect(merged.filtering(services: ["web"]).unreadKeyWarnings
-            == ["user is ignored, the container runs as the image's user (web)"])
+            == ["tmpfs is ignored, nothing is mounted there (web)"])
     }
 
     @Test("compose run names what it leaves out, in the service and its dependencies")
     func run() throws {
         let file = try ComposeFile.parse("""
             services:
-              web: {image: web, environment: {A: b}, command: serve, depends_on: [db], user: a}
-              db: {image: db, user: b}
+              web: {image: web, environment: {A: b}, command: serve, depends_on: [db], tmpfs: /a}
+              db: {image: db, tmpfs: /b}
             """)
         #expect(file.unreadKeyWarnings(run: "web", replaced: ["command", "depends_on"]) == [
-            "user is ignored, the container runs as the image's user (web)",
+            "tmpfs is ignored, nothing is mounted there (web)",
         ])
         // The dependencies are started too.
         #expect(file.unreadKeyWarnings(run: "web", replaced: []) == [
-            "user is ignored, the container runs as the image's user (db, web)",
+            "tmpfs is ignored, nothing is mounted there (db, web)",
         ])
     }
 }

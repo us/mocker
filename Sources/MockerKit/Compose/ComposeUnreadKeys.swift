@@ -13,7 +13,7 @@ public struct ComposeUnreadKeys: Sendable {
         "image",
         "build", "build.context", "build.dockerfile", "build.target", "build.args",
         "command", "entrypoint", "environment", "ports", "labels", "working_dir", "platform",
-        "networks",
+        "networks", "env_file", "user",
         "depends_on", "depends_on.required", "profiles",
         "volumes", "volumes.type", "volumes.source", "volumes.target", "volumes.read_only",
         // These two ask for what mocker does anyway.
@@ -43,7 +43,6 @@ public struct ComposeUnreadKeys: Sendable {
         "container_name": "the container is named <project>-<service>-1",
         "deploy.replicas": "one container is started",
         "deploy.restart_policy": "a container that stops is not started again",
-        "env_file": "its variables are missing in the container",
         "extends": "nothing is taken over from the other service",
         "healthcheck": "nothing waits for it",
         "network_mode": "the service joins the project network",
@@ -51,7 +50,6 @@ public struct ComposeUnreadKeys: Sendable {
         "scale": "one container is started",
         "secrets": "the files are missing in the container",
         "tmpfs": "nothing is mounted there",
-        "user": "the container runs as the image's user",
         "volumes_from": "those volumes are not mounted",
     ]
 
