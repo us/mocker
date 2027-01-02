@@ -1217,7 +1217,9 @@ mocker compose run [OPTIONS] SERVICE [COMMAND...]
 | `--use-aliases` | | Use the service's network aliases |
 | `--publish-all` | `-P` | Publish all exposed ports to random host ports |
 
-Accepted for compatibility, without effect; mocker names them in a warning: `--build`, `--cap-add`, `--cap-drop`, `--env-from-file`, `--label`, `--name`, `--publish`, `--publish-all`, `--pull`, `--remove-orphans`, `--service-ports`, `--use-aliases`, `--user`, `--volume`.
+The service is used as the file defines it; its ports are published only with `--service-ports`. See [compose run](docs/compose.md).
+
+Accepted for compatibility, without effect; mocker names them in a warning: `--cap-add`, `--cap-drop`, `--env-from-file`, `--publish-all`, `--pull never`, `--remove-orphans`, `--use-aliases`.
 
 ### `mocker compose stop`
 

@@ -30,6 +30,8 @@ public actor ComposeOrchestrator {
     private let volumeManager: VolumeManager
     private let projectName: String
     private let projectDir: URL
+    /// Where a build writes its progress: `compose run` keeps stdout for the command.
+    private let buildOutput: FileHandle
 
     public init(
         projectName: String,
@@ -37,8 +39,10 @@ public actor ComposeOrchestrator {
         engine: ContainerEngine,
         imageManager: ImageManager,
         networkManager: NetworkManager,
-        volumeManager: VolumeManager
+        volumeManager: VolumeManager,
+        buildOutput: FileHandle = .standardOutput
     ) {
+        self.buildOutput = buildOutput
         self.projectName = projectName
         self.projectDir = projectDir
         self.engine = engine
@@ -67,26 +71,13 @@ public actor ComposeOrchestrator {
         try composeFile.validateNetworkReferences()
         try Self.checkMounts(composeFile, projectDir: projectDir)
 
-        // An external network is declared, not owned: the project joins it and must not
-        // start at all if it is missing, rather than silently running unconnected.
-        if composeFile.networks.values.contains(where: \.external) {
-            // Listed once: a failure here is a backend problem and must surface as itself,
-            // not as a misleading "your external network is missing".
-            let existing = Set(try await networkManager.list().map(\.name))
-            for network in composeFile.networks.values where network.external {
-                let name = network.runtimeName(projectName: projectName)
-                guard existing.contains(name) else {
-                    throw MockerError.operationFailed(
-                        "network \(name) declared as external, but could not be found")
-                }
-            }
-        }
+        try await checkExternalNetworks(composeFile)
 
         let shared = Self.sharedVolumes(composeFile: composeFile, projectName: projectName)
         try await checkVolumes(composeFile, shared: shared)
 
         let observed = (try? await engine.list(all: true))?
-            .filter { Self.belongs($0, toProject: projectName) }
+            .filter { Self.belongs($0, toProject: projectName) && !Self.isOneOff($0) }
             .map { container -> ObservedContainer in
                 ObservedContainer(
                     name: container.name,
@@ -124,41 +115,7 @@ public actor ComposeOrchestrator {
             try await prepareImage(service, noBuild: noBuild)
         }
 
-        // Create networks
-        for (fullName, driver) in Self.networksToCreate(composeFile: composeFile, projectName: projectName) {
-            do {
-                _ = try await networkManager.create(name: fullName, driver: driver)
-                events.append(.networkCreated(fullName))
-            } catch {
-                // Creation fails both when the network already exists and when the runtime
-                // rejects it (it has its own naming rules). Only the first is benign, and a
-                // service cannot join a network that does not exist — so keep the runtime's
-                // own diagnostic rather than replacing it with a generic one.
-                guard (try? await networkManager.inspect(fullName)) != nil else {
-                    throw error
-                }
-            }
-        }
-
-        // Create volumes. External volumes are declared, not owned — the project
-        // must use them as they are and never create (or later remove) them.
-        // A volume several services mount is a directory volume: a native one attaches to
-        // only one running container, since each container is its own VM.
-        for (fullName, driver) in Self.volumesToCreate(composeFile: composeFile, projectName: projectName) {
-            do {
-                if shared.contains(fullName) {
-                    _ = try await volumeManager.createDirectory(name: fullName)
-                } else {
-                    _ = try await volumeManager.create(name: fullName, driver: driver)
-                }
-                events.append(.volumeCreated(fullName))
-            } catch {
-                // Same rule as networks: only "it already exists" is benign.
-                guard (try? await volumeManager.inspect(fullName)) != nil else {
-                    throw error
-                }
-            }
-        }
+        events += try await createResources(composeFile, shared: shared)
 
         // After the volumes: a shared one is mounted by its directory, known once it exists.
         var configs: [String: ContainerConfig] = [:]
@@ -205,6 +162,79 @@ public actor ComposeOrchestrator {
         return events
     }
 
+    /// The container of `compose run`: the service as `up` would create it, once its image,
+    /// networks and volumes are there. `volumes` are those of the command line.
+    public func oneOffConfig(
+        _ service: ComposeService, composeFile: ComposeFile, volumes: [String] = [],
+        build: Bool = false, pull: Bool = false
+    ) async throws -> ContainerConfig {
+        var only = composeFile
+        only.services = [service.name: service]
+        try only.validateNetworkReferences()
+        try Self.checkMounts(only, projectDir: projectDir)
+        try await checkExternalNetworks(only)
+        let shared = Self.sharedVolumes(composeFile: composeFile, projectName: projectName)
+        try await checkVolumes(only, shared: shared)
+        // The runtime pulls a missing image itself.
+        if service.build != nil || pull { try await prepareImage(service, forceBuild: build) }
+        _ = try await createResources(only, shared: shared)
+
+        var config = try makeConfig(service, composeFile: only, detach: false, imageID: nil)
+        let id = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(8)
+        config.name = "\(projectName)-\(service.name)-run-\(id)"
+        config.labels[Self.oneOffLabel] = "True"
+        config.restartPolicy = .no
+
+        // A path on the command line is relative to where it was typed, a name the file does
+        // not declare is the runtime's volume of that name.
+        var sources = try only.volumes.mapValues {
+            try volumeManager.composeSource($0.runtimeName(projectName: projectName))
+        }
+        for volume in volumes {
+            let source = try VolumeMount.parse(volume).source
+            if sources[source] == nil { sources[source] = source }
+        }
+        let added = try Self.resolveVolumeMounts(
+            volumes,
+            projectDir: URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
+            namedVolumeSources: sources
+        )
+        config.volumes.removeAll { mount in added.contains { $0.destination == mount.destination } }
+        config.volumes += added
+        // What `down -v` must keep, and what another `run` cannot attach, while this one is there.
+        config.labels[Self.mountsLabel] = config.volumes.map(\.source).joined(separator: ",")
+        return config
+    }
+
+    /// A native volume attaches to one running container only, as each container is its own VM.
+    /// `volumes` are those of the command line.
+    public func checkVolumesFree(
+        _ service: ComposeService, composeFile: ComposeFile, volumes: [String]
+    ) async throws {
+        func names(_ specs: [String]) throws -> [String] {
+            try specs.map { try VolumeMount.parse($0).source }.compactMap { source in
+                if let declared = composeFile.volumes[source] { return declared.runtimeName(projectName: projectName) }
+                return source.isEmpty || source.hasPrefix(".") || source.hasPrefix("~") || source.contains("/") ? nil : source
+            }
+        }
+        let shared = Self.sharedVolumes(composeFile: composeFile, projectName: projectName)
+        let wanted = try names(service.volumes + volumes).filter {
+            try !shared.contains($0) && volumeManager.directoryPath($0) == nil
+        }
+        guard !wanted.isEmpty else { return }
+        for container in try await ps(includeOneOffs: true) where container.state.isActive {
+            let serviceName = container.labels["com.mocker.compose.service"] ?? ""
+            let oneOff = Self.isOneOff(container)
+            let held = try oneOff
+                ? (container.labels[Self.mountsLabel] ?? "").split(separator: ",").map(String.init)
+                : names(composeFile.services[serviceName]?.volumes ?? [])
+            guard let volume = wanted.first(where: held.contains) else { continue }
+            let holder = oneOff ? container.name : serviceName
+            throw MockerError.operationFailed(
+                "volume \(volume) is in use by \(holder), use `compose exec` or stop \(holder)")
+        }
+    }
+
     /// Stop and remove all services.
     /// - Parameter removeVolumes: also remove the project's named volumes (compose `down -v`).
     /// - Parameter removeImages: also remove the services' images (compose `down --rmi`).
@@ -213,13 +243,17 @@ public actor ComposeOrchestrator {
         composeFile: ComposeFile,
         removeVolumes: Bool = false,
         removeImages: ComposeImageRemoval? = nil,
-        timeout: Int? = nil
+        timeout: Int? = nil,
+        removeOrphans: Bool = false
     ) async throws -> [ComposeEvent] {
         var events: [ComposeEvent] = []
-        let all = try await ps()
-        let containers = Self.leavingDisabled(all, composeFile: composeFile)
-        let kept = Self.volumesOfDisabled(all, composeFile: composeFile, projectName: projectName)
-        let keptImages = Set(Self.disabledServices(of: all, composeFile: composeFile)
+        // As in Docker, the one-offs of `compose run` stay unless orphans are to go.
+        let all = try await ps(includeOneOffs: true)
+        let containers = Self.leavingDisabled(all.filter { !Self.isOneOff($0) }, composeFile: composeFile)
+            + (removeOrphans ? all.filter(Self.isOneOff) : [])
+        let staying = all.filter { one in !containers.contains { $0.id == one.id } }
+        let kept = Self.volumesOfDisabled(staying, composeFile: composeFile, projectName: projectName)
+        let keptImages = Set(Self.disabledServices(of: staying, composeFile: composeFile)
             .map { $0.buildTag(projectName: projectName) })
 
         events += try await stopAndRemove(containers, composeFile: composeFile, timeout: timeout)
@@ -249,11 +283,19 @@ public actor ComposeOrchestrator {
         }
 
         if removeVolumes {
+            // A directory volume is deleted as files, so nothing else would refuse.
+            let held = Set(try await ps(includeOneOffs: true).filter(Self.isOneOff)
+                .flatMap { ($0.labels[Self.mountsLabel] ?? "").split(separator: ",").map(String.init) })
             for fullName in Self.volumesToRemove(composeFile: composeFile, projectName: projectName) {
                 // A directory volume would be deleted under a container that still mounts it.
                 if kept.contains(fullName) {
                     FileHandle.standardError.write(Data(
                         "WARNING: volume \(fullName) is kept: a service of an inactive profile uses it\n".utf8))
+                    continue
+                }
+                if let source = try? volumeManager.composeSource(fullName), held.contains(source) {
+                    FileHandle.standardError.write(Data(
+                        "WARNING: could not remove volume \(fullName): a one-off container uses it\n".utf8))
                     continue
                 }
                 do {
@@ -287,7 +329,17 @@ public actor ComposeOrchestrator {
         return events
     }
 
-    /// Whether a container belongs to `service` in this project. The label written at
+    /// Set on the containers of `compose run`.
+    public static let oneOffLabel = "com.mocker.compose.oneoff"
+
+    private static let mountsLabel = "com.mocker.compose.mounts"
+
+    nonisolated static func isOneOff(_ container: ContainerInfo) -> Bool {
+        container.labels[oneOffLabel] == "True"
+    }
+
+    /// Whether a container belongs to `service` in this project. A one-off of `compose run` is
+    /// not the service's container. The label written at
     /// creation time is authoritative; containers predating it fall back to the
     /// `<project>-<service>-<index>` naming, which is still an exact match.
     public nonisolated static func belongs(
@@ -295,7 +347,7 @@ public actor ComposeOrchestrator {
         to service: String,
         projectName: String
     ) -> Bool {
-        guard belongs(container, toProject: projectName) else { return false }
+        guard belongs(container, toProject: projectName), !isOneOff(container) else { return false }
         return container.labels["com.mocker.compose.service"] == service
     }
 
@@ -435,8 +487,12 @@ public actor ComposeOrchestrator {
 
     /// The containers of the project. With a file, those of its inactive profiles are left out:
     /// `down`, `stop` and the like do not touch them, as in Docker.
-    public func ps(actingOn composeFile: ComposeFile? = nil) async throws -> [ContainerInfo] {
-        let containers = try await engine.list(all: true).filter { Self.belongs($0, toProject: projectName) }
+    public func ps(
+        includeOneOffs: Bool = false, actingOn composeFile: ComposeFile? = nil
+    ) async throws -> [ContainerInfo] {
+        let containers = try await engine.list(all: true).filter {
+            Self.belongs($0, toProject: projectName) && (includeOneOffs || !Self.isOneOff($0))
+        }
         guard let composeFile else { return containers }
         return Self.leavingDisabled(containers, composeFile: composeFile)
     }
@@ -559,6 +615,65 @@ public actor ComposeOrchestrator {
 
     // MARK: - Private
 
+    /// An external network is declared, not owned: the project joins it and must not
+    /// start at all if it is missing, rather than silently running unconnected.
+    private func checkExternalNetworks(_ composeFile: ComposeFile) async throws {
+        guard composeFile.networks.values.contains(where: \.external) else { return }
+        // Listed once: a failure here is a backend problem and must surface as itself,
+        // not as a misleading "your external network is missing".
+        let existing = Set(try await networkManager.list().map(\.name))
+        for network in composeFile.networks.values where network.external {
+            let name = network.runtimeName(projectName: projectName)
+            guard existing.contains(name) else {
+                throw MockerError.operationFailed(
+                    "network \(name) declared as external, but could not be found")
+            }
+        }
+    }
+
+    /// Create the project's networks and volumes that are not there yet.
+    private func createResources(_ composeFile: ComposeFile, shared: Set<String>) async throws -> [ComposeEvent] {
+        var events: [ComposeEvent] = []
+
+        // Create networks
+        for (fullName, driver) in Self.networksToCreate(composeFile: composeFile, projectName: projectName) {
+            do {
+                _ = try await networkManager.create(name: fullName, driver: driver)
+                events.append(.networkCreated(fullName))
+            } catch {
+                // Creation fails both when the network already exists and when the runtime
+                // rejects it (it has its own naming rules). Only the first is benign, and a
+                // service cannot join a network that does not exist — so keep the runtime's
+                // own diagnostic rather than replacing it with a generic one.
+                guard (try? await networkManager.inspect(fullName)) != nil else {
+                    throw error
+                }
+            }
+        }
+
+        // Create volumes. External volumes are declared, not owned — the project
+        // must use them as they are and never create (or later remove) them.
+        // A volume several services mount is a directory volume: a native one attaches to
+        // only one running container, since each container is its own VM.
+        for (fullName, driver) in Self.volumesToCreate(composeFile: composeFile, projectName: projectName) {
+            do {
+                if shared.contains(fullName) {
+                    _ = try await volumeManager.createDirectory(name: fullName)
+                } else {
+                    _ = try await volumeManager.create(name: fullName, driver: driver)
+                }
+                events.append(.volumeCreated(fullName))
+            } catch {
+                // Same rule as networks: only "it already exists" is benign.
+                guard (try? await volumeManager.inspect(fullName)) != nil else {
+                    throw error
+                }
+            }
+        }
+
+        return events
+    }
+
     /// Nothing of a group is removed when one of it does not stop: `restart` would not get to
     /// create the others again. They are only stopped then, and `up` starts them.
     private func stopAndRemove(
@@ -585,15 +700,17 @@ public actor ComposeOrchestrator {
     /// container, so that service names resolve (e.g. "db:5432"). The running ones too: a service
     /// that was started or created again may have a new address.
     public func injectServiceHostnames() async {
-        let running = ((try? await ps()) ?? []).filter(\.state.isActive).map {
+        // A one-off reaches the services by name, and is not reached by one itself.
+        let running = ((try? await ps(includeOneOffs: true)) ?? []).filter(\.state.isActive).map {
             (serviceName: $0.labels["com.mocker.compose.service"] ?? "", info: $0)
         }
         // One per service: its own container before any other that carries the label.
         var seen = Set<String>()
-        let peers = (running.filter { $0.info.name == "\(projectName)-\($0.serviceName)-1" } + running)
+        let own = running.filter { !Self.isOneOff($0.info) }
+        let peers = (own.filter { $0.info.name == "\(projectName)-\($0.serviceName)-1" } + own)
             .filter { seen.insert($0.serviceName).inserted }
             .sorted { $0.serviceName < $1.serviceName }
-        let services = Set(running.map(\.serviceName))
+        let services = Set(own.map(\.serviceName))
 
         for target in running where !target.info.networkAddress.isEmpty {
             let entries = peers.compactMap { peer -> (address: String, name: String)? in
@@ -607,7 +724,7 @@ public actor ComposeOrchestrator {
             // Nothing to find, nothing to warn about.
             guard !entries.isEmpty else { continue }
             // A container that has already done its work needs no names.
-            let current = (try? await ps())?.first { $0.id == target.info.id }
+            let current = (try? await ps(includeOneOffs: true))?.first { $0.id == target.info.id }
             guard current?.state.isActive == true else { continue }
             FileHandle.standardError.write(Data(
                 "WARNING: \(target.serviceName) cannot find the other services by name: its /etc/hosts could not be written\n".utf8))
@@ -703,7 +820,8 @@ public actor ComposeOrchestrator {
                     buildArgs: build.argList,
                     // Built for `platform:`, or the run (`--os/--arch`) finds no matching image.
                     platforms: service.platform.map { [$0] } ?? [],
-                    target: build.target
+                    target: build.target,
+                    stdout: buildOutput
                 )
             }
         case .none:

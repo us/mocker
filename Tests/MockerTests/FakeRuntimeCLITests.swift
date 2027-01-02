@@ -26,7 +26,7 @@ struct FakeRuntimeCLITests {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             }
             let network = #"{"id":"shop-with-a-long-name_default","config":{"mode":"nat"}}"#
-            let volumes = #"[{"id":"data"},{"id":"data-old"},{"id":"cache"}]"#
+            let volumes = #"{"id":"data"},{"id":"data-old"},{"id":"cache"}"#
             try """
                 #!/bin/sh
                 cd '\(live.path)'
@@ -42,11 +42,17 @@ struct FakeRuntimeCLITests {
                     else
                       echo '[\(network)'"$(cat ../networks 2>/dev/null)]"
                     fi ;;
-                  volume) echo '\(volumes)' ;;
+                  volume)
+                    if [ "$2" = create ]; then
+                      for name; do :; done
+                      printf ',{"id":"%s"}' "$name" >> ../volumes
+                    else
+                      echo '[\(volumes)'"$(cat ../volumes 2>/dev/null)]"
+                    fi ;;
                   start) [ -e ../broken-start ] && { echo 'Error: no such kernel' >&2; exit 1; }; touch "./$2" ;;
                   stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
                   images) echo 'NAME TAG DIGEST'; [ -e ../image ] && echo "shop-web latest $(cat ../image)" ;;
-                  build) [ ! -e ../broken-build ] ;;
+                  build) echo built; [ ! -e ../broken-build ] ;;
                   run)
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
                     touch "./$3"; echo "$3" ;;
@@ -402,6 +408,179 @@ struct FakeRuntimeCLITests {
             try m.mocker("compose", "down")
             #expect(try m.running == ["shop-debug-1"])
             #expect(try await m.recorded() == ["shop-debug-1"])
+        }
+    }
+
+    private static let oneOffFile = """
+        services:
+          web:
+            image: alpine
+            command: serve
+            entrypoint: /entry
+            working_dir: /app
+            environment: {A: file, B: file}
+            labels: {team: shop}
+            ports: ["8080:80"]
+            volumes: ["./data:/data", "cache:/cache"]
+            networks: [back]
+            platform: linux/arm64
+            mem_limit: 512m
+            cpus: 2
+            depends_on: [db]
+          db: {image: postgres}
+        networks: {back: {}}
+        volumes: {cache: {}}
+        """
+
+    /// The runtime call that started the one-off.
+    private func oneOffCall(_ machine: Machine) throws -> [String] {
+        let call = try machine.calls.last { $0.hasPrefix("run --name shop-web-run-") || $0.hasPrefix("run --name mine ") }
+        let calls = try machine.calls
+        return try #require(call, "\(calls)").split(separator: " ").map(String.init)
+    }
+
+    /// The values the call gives `flag`.
+    private func values(_ flag: String, in call: [String]) -> [String] {
+        call.indices.dropLast().filter { call[$0] == flag }.map { call[$0 + 1] }
+    }
+
+    @Test("compose run uses the service as the file has it, without its ports")
+    func composeRunService() async throws {
+        try await machine { m in
+            try m.compose(Self.oneOffFile)
+            try FileManager.default.createDirectory(
+                at: m.folder.appendingPathComponent("data"), withIntermediateDirectories: true)
+            let run = try m.mocker("compose", "run", "--rm", "web")
+            #expect(run.code == 0, "\(run.err)")
+            let call = try oneOffCall(m)
+            #expect(Set(values("-e", in: call)) == ["A=file", "B=file"])
+            let mounts = values("-v", in: call)
+            #expect(mounts.contains { $0.hasSuffix("/shop/data:/data") }, "\(mounts)")
+            #expect(mounts.contains { $0.hasSuffix(":/cache") }, "\(mounts)")
+            #expect(values("--network", in: call) == ["shop-back"])
+            #expect(values("--entrypoint", in: call) == ["/entry"])
+            #expect(values("-w", in: call) == ["/app"])
+            #expect(values("-l", in: call).contains("team=shop"))
+            #expect(values("--arch", in: call) == ["arm64"])
+            #expect(values("-m", in: call).count == 1 && values("-c", in: call) == ["2"])
+            #expect(values("-p", in: call).isEmpty)
+            #expect(call.suffix(2) == ["alpine", "serve"])
+            // The dependency is started first.
+            let runs = try m.calls.filter { $0.hasPrefix("run ") }
+            #expect(runs.first?.hasPrefix("run --name shop-db-1 ") == true, "\(runs)")
+        }
+    }
+
+    @Test("compose run takes the command line over the file")
+    func composeRunFlags() async throws {
+        try await machine { m in
+            try m.compose(Self.oneOffFile)
+            try FileManager.default.createDirectory(
+                at: m.folder.appendingPathComponent("data"), withIntermediateDirectories: true)
+            let run = try m.mocker(
+                "compose", "run", "--no-deps", "--name", "mine", "-e", "A=cli", "--entrypoint", "/bin/sh", "-w", "/tmp",
+                "-u", "1000", "-v", "other:/data", "--publish", "9000:80", "-l", "job=1", "web", "-c", "true")
+            #expect(run.code == 0, "\(run.err)")
+            let call = try oneOffCall(m)
+            #expect(Set(values("-e", in: call)) == ["A=cli", "B=file"])
+            #expect(values("--entrypoint", in: call) == ["/bin/sh"])
+            #expect(values("-w", in: call) == ["/tmp"])
+            #expect(values("--user", in: call) == ["1000"])
+            #expect(values("-v", in: call).filter { $0.hasSuffix(":/data") } == ["other:/data"])
+            #expect(values("-p", in: call) == ["9000:80/tcp"])
+            #expect(values("-l", in: call).contains("job=1"))
+            #expect(call.suffix(3) == ["alpine", "-c", "true"])
+            #expect(try m.calls.contains { $0.contains("shop-db-1") } == false)
+
+            let ports = try m.mocker("compose", "run", "--no-deps", "--service-ports", "web")
+            #expect(ports.code == 0, "\(ports.err)")
+            #expect(values("-p", in: try oneOffCall(m)) == ["8080:80/tcp"])
+        }
+    }
+
+    @Test("a one-off is left alone by up, stop and down, and down --remove-orphans removes it")
+    func composeOneOff() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: alpine}\n")
+            let run = try m.mocker("compose", "run", "-d", "web", "sleep", "60")
+            #expect(run.code == 0, "\(run.err)")
+            let oneOff = try #require(try m.running.first)
+            #expect(oneOff.hasPrefix("shop-web-run-"), "\(oneOff)")
+
+            #expect(try m.mocker("compose", "up", "-d").code == 0)
+            #expect(try m.mocker("compose", "stop").code == 0)
+            #expect(try m.running == [oneOff])
+
+            #expect(oneOff.count == "shop-web-run-".count + 8, "\(oneOff)")
+
+            let down = try m.mocker("compose", "down")
+            #expect(down.code == 0, "\(down.err)")
+            #expect(try m.running == [oneOff])
+
+            #expect(try m.mocker("compose", "down", "--remove-orphans").code == 0)
+            #expect(try m.running.isEmpty)
+            #expect(try await m.recorded().isEmpty)
+        }
+    }
+
+    @Test("compose run starts a service whose profile is not active, and its volume stays with it")
+    func composeRunProfile() async throws {
+        try await machine { m in
+            try m.compose(
+                "services:\n  web: {image: web}\n  debug: {image: debug, profiles: [dev], volumes: [\"c:/c\"]}\n"
+                    + "volumes: {c: {name: cache}}\n")
+            let run = try m.mocker("compose", "run", "-d", "debug")
+            #expect(run.code == 0, "\(run.err)")
+            let oneOff = try m.running
+            #expect(oneOff.count == 1)
+            #expect(try m.mocker("compose", "down", "-v").code == 0)
+            #expect(try m.running == oneOff)
+            #expect(try m.calls.contains { $0.hasPrefix("volume delete") } == false)
+            #expect(try m.mocker("compose", "down", "--remove-orphans").code == 0)
+            #expect(try m.running.isEmpty)
+        }
+    }
+
+    private static let volumeFile = """
+        services:
+          web: {image: alpine, volumes: ["c:/c"]}
+        volumes: {c: {name: cache}}
+        """
+
+    @Test("down -v keeps the volume of a one-off that stays")
+    func composeOneOffVolume() async throws {
+        try await machine { m in
+            try m.compose(Self.volumeFile)
+            #expect(try m.mocker("compose", "run", "-d", "web").code == 0)
+            let down = try m.mocker("compose", "down", "-v")
+            #expect(down.code == 0, "\(down.err)")
+            #expect(down.err.contains("could not remove volume cache"), "\(down.err)")
+            #expect(try m.calls.contains { $0.hasPrefix("volume delete") } == false)
+        }
+    }
+
+    @Test("compose run stops before anything starts when a running service holds its volume")
+    func composeRunVolumeInUse() async throws {
+        try await machine { m in
+            try m.compose(Self.volumeFile)
+            try await m.add("shop-web-1", service: "web")
+            let run = try m.mocker("compose", "run", "web")
+            #expect(run.code != 0)
+            #expect(run.err.contains("volume cache is in use by web"), "\(run.err)")
+            #expect((try? m.calls)?.contains { $0.hasPrefix("run ") } != true)
+        }
+    }
+
+    @Test("compose run builds the image of a service that only has build")
+    func composeRunBuild() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {build: .}\n")
+            try m.dockerfile()
+            let run = try m.mocker("compose", "run", "web")
+            #expect(run.code == 0, "\(run.err)")
+            #expect(try m.calls.contains { $0.hasPrefix("build ") })
+            #expect(try oneOffCall(m).last == "shop-web:latest")
+            #expect(!run.out.contains("built") && run.err.contains("built"), "\(run.out)")
         }
     }
 

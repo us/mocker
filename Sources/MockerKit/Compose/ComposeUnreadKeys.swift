@@ -25,9 +25,6 @@ public struct ComposeUnreadKeys: Sendable {
         "expose",
     ]
 
-    /// `compose run` takes only the image from the file, the rest comes from its command line.
-    static let honouredByRun: Set<String> = ["image", "profiles"]
-
     /// Values that give the same result as leaving the key out. `false` and empty do too.
     private static let defaults: [String: Set<String>] = [
         "restart": ["no"],
@@ -154,18 +151,16 @@ public struct ComposeUnreadKeys: Sendable {
     }
 
     /// One line per key, with all the services that set it.
-    func warnings(for names: [String], honoured: Set<String> = Self.honoured, command: String? = nil) -> [String] {
+    func warnings(for names: [String]) -> [String] {
         var users: [String: [String]] = [:]
         for name in names.sorted() {
-            for key in services[name, default: []] where !honoured.contains(key) {
+            for key in services[name, default: []] where !Self.honoured.contains(key) {
                 users[key, default: []].append(name)
             }
         }
         return users.sorted { $0.key < $1.key }.map { key, names in
-            // A key `up` honours is only ignored by the other command.
-            let by = command.flatMap { Self.honoured.contains(key) ? " by \($0)" : nil } ?? ""
             let effect = Self.consequence(of: key).map { ", \($0)" } ?? ""
-            return "\(key) is ignored\(by)\(effect) (\(names.joined(separator: ", ")))"
+            return "\(key) is ignored\(effect) (\(names.joined(separator: ", ")))"
         }
     }
 }
@@ -176,12 +171,14 @@ extension ComposeFile {
         unreadKeys.project.sorted().map { "\($0) is ignored" } + unreadKeys.warnings(for: Array(services.keys))
     }
 
-    /// The same for `compose run`. `replaced` are the keys its command line gives a value of its own.
+    /// The same for `compose run`, which also starts the dependencies. `replaced` are the keys its
+    /// command line gives a value of its own.
     public func unreadKeyWarnings(run service: String, replaced: Set<String>) -> [String] {
         var keys = unreadKeys
         keys.services[service] = keys.services[service]?.filter { key in
             !replaced.contains { key == $0 || key.hasPrefix($0 + ".") }
         }
-        return keys.warnings(for: [service], honoured: ComposeUnreadKeys.honouredByRun, command: "compose run")
+        let names = replaced.contains("depends_on") ? [service] : Array(filtering(services: [service]).services.keys)
+        return keys.warnings(for: names)
     }
 }

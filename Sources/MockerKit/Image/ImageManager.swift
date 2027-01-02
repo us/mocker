@@ -415,7 +415,7 @@ public actor ImageManager {
     /// - Parameter platforms: pass multiple values to build a multi-arch manifest list (e.g. `["linux/amd64", "linux/arm64"]`).
     /// - Parameter builder: optional named builder instance forwarded to `container build --builder`,
     ///   enabling a remote BuildKit node for exotic architectures (apple/container#1496).
-    public func build(tags: [String], context: String, dockerfile: String? = nil, noCache: Bool = false, buildArgs: [String] = [], platforms: [String] = [], target: String? = nil, labels: [String] = [], quiet: Bool = false, progress: String? = nil, output: [String] = [], builder: String? = nil) async throws -> ImageInfo {
+    public func build(tags: [String], context: String, dockerfile: String? = nil, noCache: Bool = false, buildArgs: [String] = [], platforms: [String] = [], target: String? = nil, labels: [String] = [], quiet: Bool = false, progress: String? = nil, output: [String] = [], builder: String? = nil, stdout: FileHandle = .standardOutput) async throws -> ImageInfo {
         // The first tag is the one the built image is looked up under.
         guard let tag = tags.first else {
             throw MockerError.buildError("No image name given for the build")
@@ -441,7 +441,7 @@ public actor ImageManager {
         process.executableURL = URL(fileURLWithPath: Self.containerCLI)
         process.arguments = args
         // Inherit terminal I/O so build progress is shown live
-        process.standardOutput = FileHandle.standardOutput
+        process.standardOutput = stdout
         process.standardError = FileHandle.standardError
 
         try process.run()
