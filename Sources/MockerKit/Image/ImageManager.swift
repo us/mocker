@@ -12,32 +12,32 @@ public actor ImageManager {
 
     // MARK: - Pull
 
-    /// Pull an image from a registry.
-    /// Returns (image, alreadyExisted) so the CLI can show the right status message.
+    /// Pull an image from a registry, which is asked also when the name is here already: a tag
+    /// moves, and a name only this machine has is an error, as in Docker.
+    /// Returns (image, upToDate) so the CLI can show the right status message.
     /// - Parameter platform: optional `linux/amd64`-style filter; nil pulls the full manifest list.
     public func pull(_ reference: String, platform: String? = nil) async throws -> (ImageInfo, Bool) {
         let normalized = try Self.normalize(reference)
         let parsedPlatform = try platform.map { try ContainerizationOCI.Platform(from: $0) }
-
-        // Only short-circuit when the caller did not request a specific platform —
-        // a platform-filtered pull may need to fetch additional descriptors that
-        // the existing entry does not cover.
-        if parsedPlatform == nil,
-           let existing = try? await imageStore.get(reference: normalized) {
-            return (await Self.toImageInfo(existing), true)
-        }
-        // A local image ID (compose `image: d9e853e87e55`) is that image, platform or not: as
-        // a name it would be pulled as `docker.io/library/d9e853e87e55:latest`. An ambiguous
-        // or unknown hex string falls through to the registry, as `docker pull` does.
-        if let name = try? await name(forID: reference),
-           let existing = try? await imageStore.get(reference: name) {
-            return (await Self.toImageInfo(existing), true)
-        }
+        let before = try? await imageStore.get(reference: normalized).digest
 
         let image = try await imageStore.pull(
             reference: normalized, platform: parsedPlatform, auth: RegistryAuth.resolve(for: normalized)
         )
-        return (await Self.toImageInfo(image), false)
+        // The digest is that of the whole index, so it does not tell whether one platform was here.
+        return (await Self.toImageInfo(image), parsedPlatform == nil && image.digest == before)
+    }
+
+    /// Pull an image unless it is here.
+    public func pullIfMissing(_ reference: String, platform: String? = nil) async throws {
+        // A platform may need descriptors that the existing entry does not cover.
+        if platform == nil, (try? await imageStore.get(reference: Self.normalize(reference))) != nil { return }
+        // A local image ID (compose `image: d9e853e87e55`) is that image, platform or not: as
+        // a name it would be pulled as `docker.io/library/d9e853e87e55:latest`. An ambiguous
+        // or unknown hex string falls through to the registry, as `docker pull` does.
+        if let name = try? await name(forID: reference),
+           (try? await imageStore.get(reference: name)) != nil { return }
+        _ = try await pull(reference, platform: platform)
     }
 
     // MARK: - List

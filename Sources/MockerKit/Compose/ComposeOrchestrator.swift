@@ -202,7 +202,7 @@ public actor ComposeOrchestrator {
         let shared = Self.sharedVolumes(composeFile: composeFile, projectName: projectName)
         try await checkVolumes(only, shared: shared)
         // The runtime pulls a missing image itself.
-        if service.build != nil || pull { try await prepareImage(service, forceBuild: build) }
+        if service.build != nil || pull { try await prepareImage(service, forceBuild: build, pull: pull) }
         _ = try await createResources(only, shared: shared)
 
         var config = try makeConfig(service, composeFile: only, detach: false, imageID: nil)
@@ -823,7 +823,7 @@ public actor ComposeOrchestrator {
 
     /// Pull or build what the service runs from.
     private func prepareImage(
-        _ service: ComposeService, forceBuild: Bool = false, noBuild: Bool = false
+        _ service: ComposeService, forceBuild: Bool = false, noBuild: Bool = false, pull: Bool = false
     ) async throws {
         // Decide whether to build or pull. Per the Compose spec, a service with
         // both `image:` and `build:` is built and tagged with `image:` — not pulled.
@@ -831,7 +831,11 @@ public actor ComposeOrchestrator {
         case .pull(let image):
             // Without the platform the pull fetches the host's variant and the run
             // (`--os/--arch` from `platform:`) then finds no matching image.
-            _ = try await imageManager.pull(image, platform: service.platform)
+            if pull {
+                _ = try await imageManager.pull(image, platform: service.platform)
+            } else {
+                try await imageManager.pullIfMissing(image, platform: service.platform)
+            }
         case .build(let tag, let build):
             // Skip the rebuild only when `--build` wasn't requested and the image exists.
             var shouldBuild = forceBuild

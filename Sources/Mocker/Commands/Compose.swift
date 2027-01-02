@@ -882,20 +882,29 @@ struct ComposePull: AsyncParsableCommand {
 
         let manager = try ImageManager(config: config)
 
-        for (name, service) in servicesToPull {
-            guard let image = service.image else { continue }
+        var notPulled: [String] = []
+        for (name, service) in servicesToPull.sorted(by: { $0.key < $1.key }) {
+            guard let image = service.image, !(ignoreBuildable && service.build != nil) else { continue }
             do {
                 if !quiet { print("Pulling \(name) (\(image))...") }
-                _ = try await manager.pull(image, platform: service.platform)
+                if policy == "missing" {
+                    try await manager.pullIfMissing(image, platform: service.platform)
+                } else {
+                    _ = try await manager.pull(image, platform: service.platform)
+                }
                 if !quiet { print("Pulled \(name)") }
             } catch {
                 if ignorePullFailures {
                     if !quiet { print("WARNING: pull failed for \(name): \(error.localizedDescription)") }
+                } else if service.build != nil {
+                    // Its image may exist only where it is built, so the others are still pulled.
+                    notPulled.append("\(name): \(error.localizedDescription) (build it with `mocker compose build \(name)`)")
                 } else {
                     throw error
                 }
             }
         }
+        guard notPulled.isEmpty else { throw MockerError.operationFailed(notPulled.joined(separator: "\n")) }
     }
 }
 
