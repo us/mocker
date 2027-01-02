@@ -120,7 +120,12 @@ public actor VolumeManager {
     public func remove(_ name: String) async throws -> VolumeInfo {
         let volume = try await inspect(name)
 
-        if try directoryPath(name) != nil {
+        if let dataPath = try directoryPath(name) {
+            let users = try await containers(mounting: dataPath)
+            guard users.isEmpty else {
+                throw MockerError.operationFailed(
+                    "remove \(name): volume is in use - [\(users.joined(separator: ", "))]")
+            }
             try FileManager.default.removeItem(atPath: "\(storagePath)/\(name)")
             return volume
         }
@@ -131,6 +136,31 @@ public actor VolumeManager {
                 NetworkManager.errorMessage(from: output, fallback: "failed to remove volume \(name)"))
         }
         return volume
+    }
+
+    /// The runtime knows nothing of directory volumes, so it is asked what every container,
+    /// stopped ones too, has mounted. No answer means no removal.
+    private func containers(mounting path: String) async throws -> [String] {
+        let (output, status) = try await runner.run(executable: cli, arguments: ["ls", "--all", "--format", "json"])
+        guard status == 0,
+              let entries = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [[String: Any]] else {
+            throw MockerError.operationFailed("failed to list the runtime's containers")
+        }
+        return Self.containers(mounting: path, in: entries)
+    }
+
+    /// Names of the `container ls --format json` entries that mount `path` or a folder in it.
+    static func containers(mounting path: String, in entries: [[String: Any]]) -> [String] {
+        func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        let wanted = real(path)
+        return entries.compactMap { entry in
+            let mounts = (entry["configuration"] as? [String: Any])?["mounts"] as? [[String: Any]] ?? []
+            let uses = mounts.contains { mount in
+                guard let source = (mount["source"] as? String).map(real) else { return false }
+                return source == wanted || source.hasPrefix(wanted + "/")
+            }
+            return uses ? entry["id"] as? String : nil
+        }
     }
 
     /// Remove unused native volumes: anonymous ones only, or every one with `all`.

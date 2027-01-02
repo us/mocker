@@ -703,6 +703,19 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("volume rm refuses a directory volume that a stopped container uses")
+    func volumeInUse() async throws {
+        try await machine { m in
+            try m.mountVolume("shared", into: "job")
+            let refused = try m.mocker("volume", "rm", "shared")
+            #expect(refused.code == 1)
+            #expect(refused.err.contains("volume is in use - [job]"))
+
+            try m.forget("job")
+            #expect(try m.mocker("volume", "rm", "shared").out == "shared\n")
+        }
+    }
+
     @Test("run refuses a memory size it cannot read")
     func invalidMemory() async throws {
         try await machine { m in

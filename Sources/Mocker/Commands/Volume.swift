@@ -113,7 +113,7 @@ struct VolumeRemove: AsyncParsableCommand {
     func run() async throws {
         let config = MockerConfig()
         let manager = try VolumeManager(config: config)
-        for name in volumes {
+        try await forEachName(volumes) { name in
             let volume = try await manager.remove(name)
             print(volume.name)
         }
