@@ -317,7 +317,7 @@ struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
             return
         }
 
-        for warning in composeFile.volumeWarnings {
+        for warning in composeFile.volumeWarnings + composeFile.unreadKeyWarnings {
             FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
         }
 
@@ -1136,6 +1136,14 @@ struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
             return
         }
 
+        var replaced: Set<String> = noDeps ? ["depends_on"] : []
+        if !command.isEmpty { replaced.insert("command") }
+        if entrypoint != nil { replaced.insert("entrypoint") }
+        if workdir != nil { replaced.insert("working_dir") }
+        for warning in composeFile.unreadKeyWarnings(run: service, replaced: replaced) {
+            FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
+        }
+
         let engine = try ContainerEngine(config: config)
 
         var environment: [String: String] = [:]
@@ -1690,7 +1698,7 @@ struct ComposeCreate: AsyncParsableCommand, IgnoresOptions {
             return
         }
 
-        for warning in composeFile.volumeWarnings {
+        for warning in composeFile.volumeWarnings + composeFile.unreadKeyWarnings {
             FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
         }
 

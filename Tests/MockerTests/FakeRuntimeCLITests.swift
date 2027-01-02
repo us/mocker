@@ -71,6 +71,11 @@ struct FakeRuntimeCLITests {
 
         @discardableResult
         func mocker(_ arguments: String...) throws -> Result {
+            try mocker(arguments)
+        }
+
+        @discardableResult
+        func mocker(_ arguments: [String]) throws -> Result {
             let process = Process()
             process.executableURL = Bundle(for: Anchor.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mocker")
             process.arguments = arguments
@@ -170,6 +175,20 @@ struct FakeRuntimeCLITests {
             #expect(try m.mocker("compose", "rm", "--stop", "--force").out == "Container shop-web-1  Removed\n")
             #expect(try m.running == [])
             #expect(try await m.recorded() == ["shop-db-1"])
+        }
+    }
+
+    @Test("compose up, create and run name the keys without effect, ps does not")
+    func composeUnreadKeys() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web, user: app}\n")
+            let line = "WARNING: user is ignored, the container runs as the image's user (web)\n"
+            for command in [["up"], ["create"], ["run", "web"]] {
+                let result = try m.mocker(["compose"] + command)
+                #expect(result.err.contains(line), "\(command): \(result.err)")
+                #expect(!result.out.contains("ignored"))
+            }
+            #expect(try m.mocker("compose", "ps").err == "")
         }
     }
 
