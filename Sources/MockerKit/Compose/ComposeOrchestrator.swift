@@ -85,6 +85,33 @@ public actor ComposeOrchestrator {
         let shared = Self.sharedVolumes(composeFile: composeFile, projectName: projectName)
         try await checkVolumes(composeFile, shared: shared)
 
+        let observed = (try? await engine.list(all: true))?
+            .filter { Self.belongs($0, toProject: projectName) }
+            .map { container -> ObservedContainer in
+                ObservedContainer(
+                    name: container.name,
+                    serviceName: container.labels["com.mocker.compose.service"] ?? "",
+                    configHash: container.labels["com.mocker.compose.config-hash"],
+                    network: container.labels["com.mocker.compose.network"],
+                    state: container.state
+                )
+            } ?? []
+        let actions = Self.reconcileDecision(
+            observedContainers: observed,
+            composeFile: composeFile,
+            projectName: projectName,
+            forceRecreate: forceRecreate,
+            noRecreate: noRecreate
+        )
+        // Everything that can fail for a typo, a Dockerfile or the network happens here, while
+        // the containers that ran a minute ago are still there.
+        let order = composeFile.serviceOrder()
+        let creating = Set(actions.filter { $0.kind == .noOp || $0.kind == .removeAndRecreate }.map(\.serviceName))
+        for serviceName in order where creating.contains(serviceName) {
+            guard let service = composeFile.services[serviceName] else { continue }
+            try await prepareImage(service, forceBuild: build, noBuild: noBuild)
+        }
+
         // Create networks
         for (fullName, driver) in Self.networksToCreate(composeFile: composeFile, projectName: projectName) {
             do {
@@ -121,69 +148,49 @@ public actor ComposeOrchestrator {
             }
         }
 
-        let observed = (try? await engine.list(all: true))?
-            .filter { Self.belongs($0, toProject: projectName) }
-            .map { container -> ObservedContainer in
-                ObservedContainer(
-                    name: container.name,
-                    serviceName: container.labels["com.mocker.compose.service"] ?? "",
-                    configHash: container.labels["com.mocker.compose.config-hash"],
-                    network: container.labels["com.mocker.compose.network"],
-                    state: container.state
-                )
-            } ?? []
-        let actions = Self.reconcileDecision(
-            observedContainers: observed,
-            composeFile: composeFile,
-            projectName: projectName,
-            forceRecreate: forceRecreate,
-            noRecreate: noRecreate
-        )
-        var skipSet: Set<String> = []
+        // After the volumes: a shared one is mounted by its directory, known once it exists.
+        var configs: [String: ContainerConfig] = [:]
+        for serviceName in order where creating.contains(serviceName) {
+            guard let service = composeFile.services[serviceName] else { continue }
+            configs[serviceName] = try makeConfig(service, composeFile: composeFile, detach: detach)
+        }
+
+        for action in actions where action.kind == .removeAndRecreate {
+            if let existing = observed.first(where: { $0.serviceName == action.serviceName }) {
+                if let live = (try? await engine.list(all: true))?.first(where: { $0.name == existing.name }),
+                   live.state.isActive {
+                    _ = try? await engine.stop(live.id)
+                    events.append(.containerStopped(live.name))
+                }
+                _ = try? await engine.remove(existing.name, force: true)
+                events.append(.containerRemoved(existing.name))
+            }
+        }
+
+        // Start services in dependency order
+        var startedContainers: [(serviceName: String, info: ContainerInfo)] = []
+
         for action in actions {
+            let serviceName = action.serviceName
             switch action.kind {
             case .keep:
                 // Already running and config-hash matches: true no-op, no engine calls.
-                skipSet.insert(action.serviceName)
-                events.append(.containerRunning("\(projectName)-\(action.serviceName)-1"))
+                events.append(.containerRunning("\(projectName)-\(serviceName)-1"))
             case .start:
                 // Config-hash matches but the container isn't running (stopped, exited,
                 // or crashed) — start the existing container instead of recreating it.
                 // This mirrors Docker Compose: a no-op reconcile still starts stopped
                 // containers, it just doesn't recreate them.
-                skipSet.insert(action.serviceName)
-                if let existing = observed.first(where: { $0.serviceName == action.serviceName }),
+                if let existing = observed.first(where: { $0.serviceName == serviceName }),
                    let started = try? await engine.start(existing.name) {
                     events.append(.containerRunning(started.name))
                 }
-            case .removeAndRecreate:
-                if let existing = observed.first(where: { $0.serviceName == action.serviceName }) {
-                    if let live = (try? await engine.list(all: true))?.first(where: { $0.name == existing.name }),
-                       live.state.isActive {
-                        _ = try? await engine.stop(live.id)
-                        events.append(.containerStopped(live.name))
-                    }
-                    _ = try? await engine.remove(existing.name, force: true)
-                    events.append(.containerRemoved(existing.name))
-                }
-            case .noOp:
-                break
+            case .noOp, .removeAndRecreate:
+                guard let config = configs[serviceName] else { continue }
+                let info = try await engine.run(config)
+                startedContainers.append((serviceName: serviceName, info: info))
+                events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
             }
-        }
-
-        // Start services in dependency order
-        let order = composeFile.serviceOrder()
-        var startedContainers: [(serviceName: String, info: ContainerInfo)] = []
-
-        for serviceName in order where !skipSet.contains(serviceName) {
-            guard let service = composeFile.services[serviceName] else { continue }
-            let info = try await startService(
-                service, composeFile: composeFile,
-                detach: detach, forceBuild: build, noBuild: noBuild
-            )
-            let containerName = "\(projectName)-\(service.name)-1"
-            startedContainers.append((serviceName: serviceName, info: info))
-            events.append(.containerStarted(containerName))
         }
 
         // Inject inter-service hostnames into /etc/hosts of each container.
@@ -476,22 +483,24 @@ public actor ComposeOrchestrator {
         let targets = Self.containers(
             try await ps(), of: service.map { [$0] } ?? Array(composeFile.services.keys), projectName: projectName)
 
+        // Pulled, built and parsed first: a failure leaves the containers as they are.
+        let names = (service.map { [$0] } ?? composeFile.serviceOrder()).filter { composeFile.services[$0] != nil }
+        var configs: [(serviceName: String, config: ContainerConfig)] = []
+        for serviceName in names {
+            guard let svc = composeFile.services[serviceName] else { continue }
+            try await prepareImage(svc)
+            configs.append((serviceName, try makeConfig(svc, composeFile: composeFile, detach: true)))
+        }
+
         // Stop and remove targets
         events += try await stopAndRemove(targets, composeFile: composeFile)
 
         // Recreate services
         var restarted: [(serviceName: String, info: ContainerInfo)] = []
-        if let service, let svc = composeFile.services[service] {
-            let info = try await startService(svc, composeFile: composeFile, detach: true)
-            restarted.append((serviceName: service, info: info))
-            events.append(.containerStarted("\(projectName)-\(service)-1"))
-        } else {
-            for serviceName in composeFile.serviceOrder() {
-                guard let svc = composeFile.services[serviceName] else { continue }
-                let info = try await startService(svc, composeFile: composeFile, detach: true)
-                restarted.append((serviceName: serviceName, info: info))
-                events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
-            }
+        for (serviceName, config) in configs {
+            let info = try await engine.run(config)
+            restarted.append((serviceName: serviceName, info: info))
+            events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
         }
         await injectServiceHostnames(restarted)
 
@@ -611,21 +620,10 @@ public actor ComposeOrchestrator {
         }
     }
 
-    private func startService(
-        _ service: ComposeService,
-        composeFile: ComposeFile = ComposeFile(),
-        detach: Bool,
-        forceBuild: Bool = false,
-        noBuild: Bool = false
-    ) async throws -> ContainerInfo {
-        let containerName = "\(projectName)-\(service.name)-1"
-
-        // Resolved once: it is both what the container joins and what is recorded on it,
-        // so a later change to the networks is visible to the reconcile.
-        let resolvedNetworks = Self.networksForService(
-            service, composeFile: composeFile, projectName: projectName
-        )
-
+    /// Pull or build what the service runs from.
+    private func prepareImage(
+        _ service: ComposeService, forceBuild: Bool = false, noBuild: Bool = false
+    ) async throws {
         // Decide whether to build or pull. Per the Compose spec, a service with
         // both `image:` and `build:` is built and tagged with `image:` — not pulled.
         switch service.resolveImageSource(projectName: projectName, noBuild: noBuild) {
@@ -661,6 +659,18 @@ public actor ComposeOrchestrator {
         case .none:
             break
         }
+    }
+
+    private func makeConfig(
+        _ service: ComposeService, composeFile: ComposeFile, detach: Bool
+    ) throws -> ContainerConfig {
+        let containerName = "\(projectName)-\(service.name)-1"
+
+        // Resolved once: it is both what the container joins and what is recorded on it,
+        // so a later change to the networks is visible to the reconcile.
+        let resolvedNetworks = Self.networksForService(
+            service, composeFile: composeFile, projectName: projectName
+        )
 
         // Same helper the build path tags with, so run and build never disagree.
         let imageName = service.buildTag(projectName: projectName)
@@ -685,7 +695,7 @@ public actor ComposeOrchestrator {
         // elements are spliced ahead of the command args.
         let exec = Self.resolveExec(entrypoint: service.entrypoint, command: service.command)
 
-        let config = ContainerConfig(
+        return ContainerConfig(
             name: containerName,
             image: imageName,
             command: exec.command,
@@ -720,8 +730,6 @@ public actor ComposeOrchestrator {
             memory: service.memLimit,
             cpus: service.cpus
         )
-
-        return try await engine.run(config)
     }
 
     /// An unusable name, a missing external volume and a native volume that several services
@@ -752,11 +760,12 @@ public actor ComposeOrchestrator {
         }
     }
 
-    /// Everything about mounts that is known to fail, checked before `up` or `restart`
+    /// Everything about ports and mounts that is known to fail, checked before `up` or `restart`
     /// removes a container. The runtime refuses a bind whose host path does not exist.
     static func checkMounts(_ composeFile: ComposeFile, projectDir: URL) throws {
         try composeFile.validateVolumes()
         for service in composeFile.services.values.sorted(by: { $0.name < $1.name }) {
+            _ = try service.ports.map { try PortMapping.parse($0) }
             let binds = try resolveVolumeMounts(
                 service.volumes, projectDir: projectDir, namedVolumeSources: [:]
             ).map(\.source).filter { !$0.isEmpty }

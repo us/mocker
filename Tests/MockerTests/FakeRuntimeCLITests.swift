@@ -25,18 +25,27 @@ struct FakeRuntimeCLITests {
             for dir in [live, folder] {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             }
-            let networks = #"[{"id":"shop-with-a-long-name_default","config":{"mode":"nat"}}]"#
+            let network = #"{"id":"shop-with-a-long-name_default","config":{"mode":"nat"}}"#
             let volumes = #"[{"id":"data"},{"id":"data-old"},{"id":"cache"}]"#
             try """
                 #!/bin/sh
                 cd '\(live.path)'
+                echo "$*" >> ../calls
                 case "$1" in
                   ls) echo ID; ls ;;
                   inspect) [ -e ../foreign ] ;;
                   logs) printf 'one\\n\\nthree\\n' ;;
-                  network) echo '\(networks)' ;;
+                  network)
+                    if [ "$2" = create ]; then
+                      for name; do :; done
+                      printf ',{"id":"%s","config":{"mode":"nat"}}' "$name" >> ../networks
+                    else
+                      echo '[\(network)'"$(cat ../networks 2>/dev/null)]"
+                    fi ;;
                   volume) echo '\(volumes)' ;;
                   stop|delete) shift; for name; do rm -f "./$name"; done ;;
+                  build) [ ! -e ../broken-build ] ;;
+                  run) touch "./$3"; echo "$3" ;;
                   *) exit 1 ;;
                 esac
                 """.write(to: root.appendingPathComponent("container"), atomically: true, encoding: .utf8)
@@ -60,8 +69,22 @@ struct FakeRuntimeCLITests {
             try yaml.write(to: folder.appendingPathComponent("compose.yaml"), atomically: true, encoding: .utf8)
         }
 
+        func dockerfile() throws {
+            try "FROM alpine\n".write(to: folder.appendingPathComponent("Dockerfile"), atomically: true, encoding: .utf8)
+        }
+
         var running: Set<String> {
             get throws { Set(try FileManager.default.contentsOfDirectory(atPath: live.path)) }
+        }
+
+        func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
+
+        /// The runtime was called with these, in order.
+        var calls: [String] {
+            get throws {
+                try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
+                    .split(separator: "\n").map(String.init)
+            }
         }
 
         func recorded() async throws -> Set<String> { Set(try await store.listAll().map(\.name)) }
@@ -142,14 +165,53 @@ struct FakeRuntimeCLITests {
     @Test("compose restart removes nothing of a service that is in another file")
     func composeRestart() async throws {
         try await machine { m in
+            // An `image` would be asked for at the real registry, so it is built.
             try m.compose("services:\n  web: {build: .}\n")
+            try m.dockerfile()
             try await m.add("shop-web-1", service: "web")
             try await m.add("shop-db-1", service: "db")
-            // There is no Dockerfile, so it ends before the new start: what counts is what was taken
-            // away by then. An `image` would be asked for at the real registry.
-            try m.mocker("compose", "restart")
-            #expect(try m.running == ["shop-db-1"])
-            #expect(try await m.recorded() == ["shop-db-1"])
+            let restarted = try m.mocker("compose", "restart")
+            #expect(restarted.code == 0, "\(restarted.err)")
+            #expect(try m.running == ["shop-web-1", "shop-db-1"])
+            #expect(try await m.recorded() == ["shop-web-1", "shop-db-1"])
+            #expect(try m.calls.filter { $0.hasPrefix("stop") || $0.hasPrefix("delete") }
+                == ["stop shop-web-1", "delete shop-web-1"])
+        }
+    }
+
+    @Test("a port, build or pull that fails takes no container away", arguments: [
+        ("up", "{build: ., ports: [\"nope\"]}"), ("up", "{build: .}"), ("up", "{image: \"127.0.0.1:1/none\"}"),
+        ("restart", "{build: ., ports: [\"nope\"]}"), ("restart", "{build: .}"),
+        ("restart", "{image: \"127.0.0.1:1/none\"}"),
+    ])
+    func composeKeepsWhatRuns(command: String, web: String) async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: \(web)\n")
+            try m.dockerfile()
+            try m.breakBuild()
+            try await m.add("shop-web-1", service: "web")
+            let failed = try m.mocker("compose", command)
+            #expect(failed.code != 0)
+            #expect(try m.running == ["shop-web-1"])
+            #expect(try await m.recorded() == ["shop-web-1"])
+            #expect((try? m.calls)?.contains { $0.hasPrefix("stop") || $0.hasPrefix("delete") } != true)
+        }
+    }
+
+    @Test("compose up replaces a changed container only once the new image is there")
+    func composeRecreate() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {build: .}\n")
+            try m.dockerfile()
+            try await m.add("shop-web-1", service: "web")
+            let up = try m.mocker("compose", "up", "-d", "--build")
+            #expect(up.code == 0, "\(up.err)")
+            let order = try m.calls.compactMap { call in
+                call.split(separator: " ").first.map(String.init).flatMap {
+                    ["build", "stop", "delete", "run"].contains($0) ? $0 : nil
+                }
+            }
+            #expect(order == ["build", "stop", "delete", "run"])
         }
     }
 
