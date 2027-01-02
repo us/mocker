@@ -1683,6 +1683,15 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
             scalar("user", svc.user)
             scalar("memswap_limit", svc.memSwapLimit)
             scalar("shm_size", svc.shmSize)
+            list("cap_add", svc.capAdd)
+            list("cap_drop", svc.capDrop)
+            if let useInit = svc.useInit { lines.append("    init: \(useInit)") }
+            if !svc.ulimits.isEmpty { lines.append("    ulimits:") }
+            for (name, limit) in svc.ulimits.sorted(by: { $0.key < $1.key }) {
+                let parts = limit.split(separator: ":")
+                lines.append("      \(quoted(name)): " + (parts.count == 2
+                    ? "{soft: \(parts[0]), hard: \(parts[1])}" : limit))
+            }
             let hasLimits = svc.memLimit != nil || svc.cpus != nil || svc.pidsLimit != nil
             let hasReservations = svc.memReservation != nil || svc.cpusReservation != nil
             let hasRestartPolicy = svc.restartPolicyDelay != nil || svc.restartPolicyMaxAttempts != nil

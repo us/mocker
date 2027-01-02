@@ -13,7 +13,7 @@ public struct ComposeUnreadKeys: Sendable {
         "image",
         "build", "build.context", "build.dockerfile", "build.target", "build.args",
         "command", "entrypoint", "environment", "ports", "labels", "working_dir", "platform",
-        "networks", "env_file", "user",
+        "networks", "env_file", "user", "cap_add", "cap_drop", "init", "ulimits",
         "depends_on", "depends_on.required", "profiles",
         "volumes", "volumes.type", "volumes.source", "volumes.target", "volumes.read_only",
         // These two ask for what mocker does anyway.

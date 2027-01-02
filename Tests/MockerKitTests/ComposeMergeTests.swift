@@ -213,4 +213,18 @@ struct ComposeMergeTests {
             "services: {web: {depends_on: \(override)}}")
         #expect(web.optionalDependsOn.contains("db") == optional)
     }
+
+    @Test("capabilities add up, init and a limit of the same name are replaced")
+    func securityKeys() throws {
+        let web = try merged(
+            "services: {web: {image: app, cap_add: [A, B], cap_drop: [ALL], init: true, ulimits: {nofile: 1, nproc: 2}}}",
+            "services: {web: {cap_add: [B, C], cap_drop: !reset [], init: false, ulimits: {nofile: {soft: 3, hard: 4}}}}")
+        #expect(web.capAdd == ["A", "B", "C"])
+        #expect(web.capDrop == [])
+        #expect(web.useInit == false)
+        #expect(web.ulimits == ["nofile": "3:4", "nproc": "2"])
+        #expect(throws: MockerError.self) {
+            try ComposeFile.parse("services: {web: {image: app, ulimits: {nofile: {soft: 3}}}}")
+        }
+    }
 }
