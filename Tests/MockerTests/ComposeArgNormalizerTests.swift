@@ -65,4 +65,37 @@ struct ComposeArgNormalizerTests {
         let out = ComposeArgNormalizer.reorder(["compose", "-f", "a.yaml", "--dry-run", "build"])
         #expect(out == ["compose", "build", "-f", "a.yaml", "--dry-run"])
     }
+
+    @Test("-f means follow after logs and force after rm, unless a Compose file follows it", arguments: [
+        ("logs -f", "logs --follow"),
+        ("logs -f web", "logs --follow web"),
+        ("logs web -f", "logs web --follow"),
+        ("logs -f --tail 5 web", "logs --follow --tail 5 web"),
+        ("logs -ft web", "logs --follow --timestamps web"),
+        ("logs -fn 5", "logs --follow -n 5"),
+        ("logs -f docker-compose.yaml", "logs -f docker-compose.yaml"),
+        ("logs -f a.yml -f", "logs -f a.yml --follow"),
+        ("logs -f -", "logs -f -"),
+        ("logs -- -f", "logs -- -f"),
+        ("logs --file a.txt", "logs --file a.txt"),
+        ("rm -f", "rm --force"),
+        ("rm -f web", "rm --force web"),
+        ("rm -sf web", "rm --stop --force web"),
+        ("rm -fsv", "rm --force --stop --volumes"),
+        ("rm -s -f", "rm -s --force"),
+        ("rm -f compose.yaml", "rm -f compose.yaml"),
+        ("rm -sv", "rm -sv"),
+        ("up -f web", "up -f web"),
+        ("config -f a.yaml", "config -f a.yaml"),
+    ])
+    func shortF(typed: String, read: String) {
+        let split = { (line: String) in ["compose"] + line.split(separator: " ").map(String.init) }
+        #expect(ComposeArgNormalizer.reorder(split(typed)) == split(read))
+    }
+
+    @Test("Before the subcommand -f stays the Compose file, whatever its name")
+    func fileBeforeSubcommand() {
+        let out = ComposeArgNormalizer.reorder(["compose", "-f", "stack", "logs", "-f"])
+        #expect(out == ["compose", "logs", "-f", "stack", "--follow"])
+    }
 }
