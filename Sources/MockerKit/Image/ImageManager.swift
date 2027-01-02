@@ -42,84 +42,15 @@ public actor ImageManager {
 
     // MARK: - List
 
-    /// List all local images — merges Apple CLI store with our OCI store.
+    /// List all local images. The store is the runtime's own when there is one.
     /// - Parameter enrich: resolve each image's real SIZE/CREATED. Costs a manifest and
     ///   config read per image, so callers that only compare repository and tag pass false.
     public func list(enrich: Bool = true) async throws -> [ImageInfo] {
-        // Primary: Apple CLI store (includes pulled and built images)
-        let cliImages = try await listFromCLI(enrich: enrich)
-        if !cliImages.isEmpty { return cliImages }
-
-        // Fallback: our OCI store
-        let images = try await imageStore.list()
         var infos: [ImageInfo] = []
-        for image in images {
+        for image in try await imageStore.list() {
             infos.append(enrich ? await Self.toImageInfo(image) : Self.basicImageInfo(image))
         }
         return infos
-    }
-
-    private func listFromCLI(enrich: Bool) async throws -> [ImageInfo] {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: Self.containerCLI)
-        process.arguments = ["images", "ls"]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-
-        try process.run()
-        let output = await withCheckedContinuation { continuation in
-            process.terminationHandler = { _ in
-                let data = pipe.fileHandleForReading.readDataToEndOfFile()
-                continuation.resume(returning: String(data: data, encoding: .utf8) ?? "")
-            }
-        }
-
-        let parsed = parseCLIImageList(output)
-        return enrich ? await self.enrich(parsed) : parsed.map(\.info)
-    }
-
-    /// Fill in SIZE and CREATED for a CLI-derived listing.
-    ///
-    /// `container images ls` prints only NAME/TAG/DIGEST, so the values come from each
-    /// image's manifest and config in the shared content store. An image missing from
-    /// the store keeps its unknown (nil) values rather than a fabricated zero.
-    private func enrich(_ images: [(info: ImageInfo, reference: String)]) async -> [ImageInfo] {
-        var result: [ImageInfo] = []
-        result.reserveCapacity(images.count)
-        for (info, reference) in images {
-            let listedDigest = info.id.replacingOccurrences(of: ".", with: "")
-            guard let image = try? await resolve(reference),
-                  image.digest.hasPrefix(listedDigest) || listedDigest.hasPrefix(image.digest) else {
-                // No match, or a different image happens to answer to that reference —
-                // leave the values unknown rather than attaching another image's metadata.
-                result.append(info)
-                continue
-            }
-            var enriched = info
-            let metadata = await Self.sizeAndCreated(of: image)
-            enriched.size = metadata.size
-            enriched.created = metadata.created
-            result.append(enriched)
-        }
-        return result
-    }
-
-    /// Rows of the CLI listing, each with the reference exactly as the CLI printed it —
-    /// a locally built image is stored under that bare reference, not the display form.
-    private func parseCLIImageList(_ output: String) -> [(info: ImageInfo, reference: String)] {
-        var results: [(info: ImageInfo, reference: String)] = []
-        let lines = output.components(separatedBy: "\n").dropFirst() // skip header
-        for line in lines {
-            let cols = line.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
-            guard cols.count >= 3 else { continue }
-            let name = cols[0]
-            let tag = cols[1]
-            let digest = "sha256:" + cols[2]
-            let repo = name.contains(".") || name.contains("/") ? name : "docker.io/library/\(name)"
-            results.append((ImageInfo(id: digest, repository: repo, tag: tag), "\(name):\(tag)"))
-        }
-        return results
     }
 
     // MARK: - Remove
@@ -363,14 +294,12 @@ public actor ImageManager {
     /// Construct the argument vector for `container build`.
     ///
     /// Pure and side-effect-free so it can be unit-tested without spawning a
-    /// process. The `builder` value maps to `container build --builder`, the
-    /// manual escape hatch for exotic architectures (ppc64le/s390x/riscv64) that
-    /// the local arm64 BuildKit VM cannot emulate — see README and apple/container#1496.
+    /// process.
     static func makeBuildArguments(
         tags: [String], dockerfilePath: String, context: String, noCache: Bool = false,
         buildArgs: [String] = [], platforms: [String] = [], target: String? = nil,
         labels: [String] = [], quiet: Bool = false, progress: String? = nil,
-        output: [String] = [], builder: String? = nil
+        output: [String] = []
     ) -> [String] {
         var args = ["build"]
         for t in tags { args += ["-t", t] }
@@ -383,7 +312,6 @@ public actor ImageManager {
         if quiet { args.append("-q") }
         if let progress { args += ["--progress", progress] }
         for o in output { args += ["-o", o] }
-        if let builder, !builder.isEmpty { args += ["--builder", builder] }
         args.append(context)
         return args
     }
@@ -413,9 +341,7 @@ public actor ImageManager {
 
     /// Build an image from a Dockerfile using the `container` CLI.
     /// - Parameter platforms: pass multiple values to build a multi-arch manifest list (e.g. `["linux/amd64", "linux/arm64"]`).
-    /// - Parameter builder: optional named builder instance forwarded to `container build --builder`,
-    ///   enabling a remote BuildKit node for exotic architectures (apple/container#1496).
-    public func build(tags: [String], context: String, dockerfile: String? = nil, noCache: Bool = false, buildArgs: [String] = [], platforms: [String] = [], target: String? = nil, labels: [String] = [], quiet: Bool = false, progress: String? = nil, output: [String] = [], builder: String? = nil, stdout: FileHandle = .standardOutput) async throws -> ImageInfo {
+    public func build(tags: [String], context: String, dockerfile: String? = nil, noCache: Bool = false, buildArgs: [String] = [], platforms: [String] = [], target: String? = nil, labels: [String] = [], quiet: Bool = false, progress: String? = nil, output: [String] = [], stdout: FileHandle = .standardOutput) async throws -> ImageInfo {
         // The first tag is the one the built image is looked up under.
         guard let tag = tags.first else {
             throw MockerError.buildError("No image name given for the build")
@@ -434,7 +360,7 @@ public actor ImageManager {
         let args = Self.makeBuildArguments(
             tags: tags, dockerfilePath: dockerfilePath, context: context, noCache: noCache,
             buildArgs: buildArgs, platforms: platforms, target: target, labels: labels,
-            quiet: quiet, progress: progress, output: output, builder: builder
+            quiet: quiet, progress: progress, output: output
         )
 
         let process = Process()

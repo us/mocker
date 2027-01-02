@@ -129,6 +129,7 @@ struct Build: AsyncParsableCommand, IgnoresOptions {
         if !annotation.isEmpty { ignored.append("--annotation") }
         if !attest.isEmpty { ignored.append("--attest") }
         if !buildContext.isEmpty { ignored.append("--build-context") }
+        if builder != nil { ignored.append("--builder") }
         if !cacheFrom.isEmpty { ignored.append("--cache-from") }
         if !cacheTo.isEmpty { ignored.append("--cache-to") }
         if call != nil { ignored.append("--call") }
@@ -164,8 +165,7 @@ struct Build: AsyncParsableCommand, IgnoresOptions {
         let image = try await manager.build(
             tags: tags, context: context, dockerfile: file, noCache: noCache,
             buildArgs: buildArg, platforms: platform, target: target,
-            labels: label, quiet: quiet, progress: progress, output: output,
-            builder: builder
+            labels: label, quiet: quiet, progress: progress, output: output
         )
         // The build can succeed while the image is not readable from our store; report
         // the tag rather than an empty ID in that case.
