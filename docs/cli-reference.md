@@ -265,6 +265,41 @@ mocker push my-registry.io/myapp:v2.0
 
 ---
 
+### `mocker login`
+
+Sign in to a registry. `pull` and `push` then use these credentials. They are kept in the macOS keychain.
+
+```bash
+mocker login [OPTIONS] [SERVER]
+```
+
+Without `SERVER` it signs in to Docker Hub. Without `-u` or a password it asks for them.
+
+**Flags:**
+```
+-u, --username        Username
+-p, --password        Password or personal access token
+    --password-stdin  Take the password from stdin (needs --username)
+```
+
+**Examples:**
+```bash
+mocker login -u myname
+echo "$GITHUB_TOKEN" | mocker login ghcr.io -u myname --password-stdin
+```
+
+---
+
+### `mocker logout`
+
+Remove the stored credentials of a registry.
+
+```bash
+mocker logout [SERVER]
+```
+
+---
+
 ### `mocker images`
 
 List local images.
