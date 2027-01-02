@@ -58,6 +58,22 @@ beside it) and from the env of the file that includes it, which wins. The includ
 
 ## Services
 
+`up`, `create` and `run` name every key that has no effect in a warning, once per key with the
+services that set it. The file still runs. These keys are honoured:
+
+| Where | Keys |
+|---|---|
+| top level | `services`, `networks`, `volumes`, `include`, `name` |
+| service | `image`, `build`, `command`, `entrypoint`, `environment`, `ports`, `volumes`, `networks`, `depends_on`, `labels`, `working_dir`, `platform`, `mem_limit`, `cpus` |
+| `build` | `context`, `dockerfile`, `target`, `args` |
+| `depends_on` | `condition: service_started` (start order only) |
+| `deploy` | `resources.limits.memory`, `resources.limits.cpus` |
+| long `volumes` entry | `type` (`volume`, `bind`), `source`, `target`, `read_only` |
+| `networks.<name>` | `driver` (`bridge`), `name`, `external` |
+| `volumes.<name>` | `name`, `external` |
+
+`compose run` takes only `image` from the service, the rest comes from its command line.
+
 Supported fields per service:
 
 ```yaml
@@ -81,7 +97,6 @@ services:
       - backend
     depends_on:
       - db
-    restart: always
     labels:
       app: myservice
 ```

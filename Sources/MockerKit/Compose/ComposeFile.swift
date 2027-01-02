@@ -11,6 +11,7 @@ public struct ComposeFile: Sendable {
     public var name: String?
     /// Variables the file uses that have neither a value nor a default; they became empty text.
     public private(set) var unsetVariables: Set<String> = []
+    var unreadKeys = ComposeUnreadKeys()
     /// Set by `filtering(services:)`, so a subset (`up web`) still knows which volumes the
     /// whole project shares.
     private var projectSharedVolumes: Set<String>?
@@ -328,10 +329,12 @@ public struct ComposeFile: Sendable {
         let networks = parseNetworks(dict["networks"] as? [String: Any] ?? [:])
         let volumes = parseVolumes(dict["volumes"] as? [String: Any] ?? [:])
 
-        return ComposeFile(
+        var file = ComposeFile(
             services: services, networks: networks, volumes: volumes,
             name: text(dict["name"])
         )
+        file.unreadKeys = ComposeUnreadKeys(dict)
+        return file
     }
 
     /// A text that is there and not empty: an empty variable means the field is not set.
@@ -432,6 +435,7 @@ public struct ComposeFile: Sendable {
         let filteredServices = services.filter { included.contains($0.key) }
         var filtered = ComposeFile(services: filteredServices, networks: networks, volumes: volumes, name: self.name)
         filtered.projectSharedVolumes = sharedVolumeKeys
+        filtered.unreadKeys = unreadKeys
         return filtered
     }
 
@@ -511,6 +515,7 @@ public struct ComposeFile: Sendable {
             result.volumes.merge(overlay.volumes) { _, new in new }
             result.name = overlay.name ?? result.name
             result.unsetVariables.formUnion(overlay.unsetVariables)
+            result.unreadKeys.formUnion(overlay.unreadKeys)
         }
         return result
     }
