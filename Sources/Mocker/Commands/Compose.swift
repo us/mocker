@@ -1458,6 +1458,11 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         warnAboutIgnoredOptions()
         let (composeFile, project, _) = try options.loadCompose()
 
+        // What `up` refuses must not pass here: scripts use `config -q` as the check before it.
+        if !noConsistency {
+            try composeFile.validateNetworkReferences()
+            try composeFile.validateVolumes()
+        }
         if quiet { return }
 
         if services {
@@ -1493,7 +1498,11 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         let needsQuoting = value.contains("#") || value.contains(":") || value.contains("\n")
             || value != value.trimmingCharacters(in: .whitespaces)
             || value.isEmpty
-        guard needsQuoting else { return value }
+        return needsQuoting ? quoted(value) : value
+    }
+
+    /// For text that may look like a number, a bool or a list when it is bare.
+    private static func quoted(_ value: String) -> String {
         let escaped = value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
@@ -1535,21 +1544,69 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
                     lines.append("      - \(yamlScalar("\($0.key)=\($0.value)"))")
                 }
             }
-            if svc.memLimit != nil || svc.cpus != nil || svc.memReservation != nil || svc.cpusReservation != nil {
-                lines.append("    deploy:")
+            func list(_ key: String, _ values: [String]) {
+                guard !values.isEmpty else { return }
+                lines.append("    \(key):")
+                values.forEach { lines.append("      - \(quoted($0))") }
+            }
+            func scalar(_ key: String, _ value: String?) {
+                if let value { lines.append("    \(key): \(quoted(value))") }
+            }
+            list("entrypoint", svc.entrypoint)
+            list("command", svc.command)
+            list("volumes", svc.volumes)
+            list("networks", svc.networks)
+            list("depends_on", svc.dependsOn.sorted())
+            list("labels", svc.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })
+            scalar("restart", svc.restart)
+            scalar("hostname", svc.hostname)
+            scalar("working_dir", svc.workingDir)
+            scalar("platform", svc.platform)
+            scalar("memswap_limit", svc.memSwapLimit)
+            scalar("shm_size", svc.shmSize)
+            let hasLimits = svc.memLimit != nil || svc.cpus != nil || svc.pidsLimit != nil
+            let hasReservations = svc.memReservation != nil || svc.cpusReservation != nil
+            let hasRestartPolicy = svc.restartPolicyDelay != nil || svc.restartPolicyMaxAttempts != nil
+                || svc.restartPolicyWindow != nil
+            if hasLimits || hasReservations || hasRestartPolicy { lines.append("    deploy:") }
+            if hasRestartPolicy {
+                // Without a condition: `restart` above carries it.
+                lines.append("      restart_policy:")
+                if let delay = svc.restartPolicyDelay { lines.append("        delay: \(quoted(delay))") }
+                if let attempts = svc.restartPolicyMaxAttempts { lines.append("        max_attempts: \(attempts)") }
+                if let window = svc.restartPolicyWindow { lines.append("        window: \(quoted(window))") }
+            }
+            if hasLimits || hasReservations {
                 lines.append("      resources:")
-                if svc.memLimit != nil || svc.cpus != nil {
+                if hasLimits {
                     lines.append("        limits:")
                     if let cpus = svc.cpus { lines.append("          cpus: \"\(cpus)\"") }
                     if let mem = svc.memLimit { lines.append("          memory: \(mem)") }
+                    if let pids = svc.pidsLimit { lines.append("          pids: \(pids)") }
                 }
-                if svc.memReservation != nil || svc.cpusReservation != nil {
+                if hasReservations {
                     lines.append("        reservations:")
                     if let cpus = svc.cpusReservation { lines.append("          cpus: \"\(cpus)\"") }
                     if let mem = svc.memReservation { lines.append("          memory: \(mem)") }
                 }
             }
         }
+        func declared(_ key: String, _ entries: [(name: String, driver: String?, external: Bool, customName: String?)]) {
+            guard !entries.isEmpty else { return }
+            lines.append("\(key):")
+            for entry in entries.sorted(by: { $0.name < $1.name }) {
+                lines.append("  \(entry.name):")
+                if let driver = entry.driver { lines.append("    driver: \(quoted(driver))") }
+                if entry.external { lines.append("    external: true") }
+                if let name = entry.customName { lines.append("    name: \(quoted(name))") }
+            }
+        }
+        declared("networks", composeFile.networks.values.map {
+            ($0.name, $0.driver == "bridge" ? nil : $0.driver, $0.external, $0.customName)
+        })
+        declared("volumes", composeFile.volumes.values.map {
+            ($0.name, $0.driver == "local" ? nil : $0.driver, $0.external, $0.customName)
+        })
         // The output is a Compose file again, where a plain `$` is written `$$`.
         return lines.joined(separator: "\n").replacingOccurrences(of: "$", with: "$$")
     }
