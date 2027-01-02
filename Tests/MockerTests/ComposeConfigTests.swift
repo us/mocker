@@ -195,7 +195,8 @@ struct ComposeConfigTests {
         #expect(output.contains("    build:"))
         #expect(output.contains("      context: ./api"))
         #expect(output.contains("      dockerfile: Dockerfile.dev"))
-        #expect(output.contains("        VERSION: 1.2"))
+        // In quotes, as in the file: bare, `3.10` would be read back as 3.1.
+        #expect(output.contains("        VERSION: \"1.2\""))
         #expect(!output.contains("ComposeBuild("))
     }
 
