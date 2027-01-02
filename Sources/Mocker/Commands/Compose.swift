@@ -594,11 +594,11 @@ struct ComposeLogs: AsyncParsableCommand, IgnoresOptions {
             targets = containers
         }
 
-        for container in targets {
+        try await forEachName(targets.map(\.id)) { id in
             if follow {
-                try await engine.followLogs(container.id, tail: tail?.lines)
+                try await engine.followLogs(id, tail: tail?.lines)
             } else {
-                for line in try await engine.logs(container.id, tail: tail?.lines) { print(line) }
+                for line in try await engine.logs(id, tail: tail?.lines) { print(line) }
             }
         }
     }

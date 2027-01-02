@@ -669,6 +669,23 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("a refused logs call is an error, not log output")
+    func refusedLogs() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n")
+            try await m.add("shop-web-1", service: "web")
+            try m.refuse()
+            for arguments in [["logs", "shop-web-1"], ["logs", "-f", "shop-web-1"], ["compose", "logs"]] {
+                let logs = try arguments.count == 2
+                    ? m.mocker(arguments[0], arguments[1])
+                    : m.mocker(arguments[0], arguments[1], arguments[2])
+                #expect(logs.code != 0, "\(arguments)")
+                #expect(logs.out.isEmpty, "\(arguments)")
+                #expect(logs.err.contains("runtime says no to logs"), "\(arguments)")
+            }
+        }
+    }
+
     @Test("run refuses a memory size it cannot read")
     func invalidMemory() async throws {
         try await machine { m in
