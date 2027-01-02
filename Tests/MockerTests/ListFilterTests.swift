@@ -14,8 +14,8 @@ struct ListFilterTests {
         ImageInfo(id: "d", repository: "docker.io/library/0be91dde-ab34-4ed8-8b26-d4fb1ef97666", tag: "latest"),
     ]
 
-    private func imageIDs(_ filter: String) throws -> [String] {
-        try ImageLs.parse(["--filter", filter]).options.filtered(images).map(\.id)
+    private func imageIDs(_ filters: String...) throws -> [String] {
+        try ImageLs.parse(filters.flatMap { ["--filter", $0] }).options.filtered(images).map(\.id)
     }
 
     @Test("an unknown key or a filter without `=` is rejected")
@@ -40,6 +40,13 @@ struct ListFilterTests {
         #expect(try imageIDs("reference=alpine:3.20") == ["a"])
         #expect(try imageIDs("reference=docker.io/library/alpine:latest") == ["b"])
         #expect(try imageIDs("reference=mybuild") == ["c"])
+    }
+
+    @Test("images: filters of one kind widen the list, of two kinds narrow it")
+    func severalImageFilters() throws {
+        #expect(try imageIDs("reference=mybuild", "reference=alpine:3.20") == ["a", "c"])
+        #expect(try imageIDs("dangling=true", "dangling=false") == ["a", "b", "c", "d"])
+        #expect(try imageIDs("dangling=false", "reference=mybuild") == ["c"])
     }
 
     // `ps --filter ancestor=` — compared by digest, so however the container names its image.

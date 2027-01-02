@@ -1,0 +1,264 @@
+import Foundation
+import Testing
+@testable import MockerKit
+
+/// The built `mocker` run as a person runs it, against a stand-in runtime and an empty home
+/// folder. What a command removes, prints and ends with is decided in the command itself.
+@Suite("Commands against a stand-in runtime")
+struct FakeRuntimeCLITests {
+    private struct Result {
+        let code: Int32
+        let out: String
+        let err: String
+    }
+
+    /// A home folder of its own, and a runtime with one file in `live` for each running container.
+    private struct Machine {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        var folder: URL { root.appendingPathComponent("shop") }
+        private var live: URL { root.appendingPathComponent("live") }
+        private var store: ContainerStore {
+            get throws { try ContainerStore(path: MockerConfig(dataRoot: root.path + "/.mocker").containersPath) }
+        }
+
+        init() throws {
+            for dir in [live, folder] {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            }
+            let networks = #"[{"id":"shop-with-a-long-name_default","config":{"mode":"nat"}}]"#
+            let volumes = #"[{"id":"data"},{"id":"data-old"},{"id":"cache"}]"#
+            try """
+                #!/bin/sh
+                cd '\(live.path)'
+                case "$1" in
+                  ls) echo ID; ls ;;
+                  inspect) [ -e ../foreign ] ;;
+                  logs) printf 'one\\n\\nthree\\n' ;;
+                  network) echo '\(networks)' ;;
+                  volume) echo '\(volumes)' ;;
+                  stop|delete) shift; for name; do rm -f "./$name"; done ;;
+                  *) exit 1 ;;
+                esac
+                """.write(to: root.appendingPathComponent("container"), atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent("container").path)
+        }
+
+        /// Every name a new container could get is taken in the runtime, by one mocker did not make.
+        func takeAllNames() throws { try Data().write(to: root.appendingPathComponent("foreign")) }
+
+        /// A container mocker has on record; `service` makes it one of the Compose project `shop`.
+        func add(_ name: String, service: String? = nil, running: Bool = true, port: String? = nil) async throws {
+            let labels = service.map { ["com.mocker.compose.project": "shop", "com.mocker.compose.service": $0] }
+            try await store.save(ContainerInfo(
+                id: name, name: name, image: "alpine", state: running ? .running : .exited, status: "", created: .now,
+                ports: port.map { [try PortMapping.parse($0)] } ?? [], labels: labels ?? [:]))
+            if running { try Data().write(to: live.appendingPathComponent(name)) }
+        }
+
+        func compose(_ yaml: String) throws {
+            try yaml.write(to: folder.appendingPathComponent("compose.yaml"), atomically: true, encoding: .utf8)
+        }
+
+        var running: Set<String> {
+            get throws { Set(try FileManager.default.contentsOfDirectory(atPath: live.path)) }
+        }
+
+        func recorded() async throws -> Set<String> { Set(try await store.listAll().map(\.name)) }
+
+        /// Its bundle is the test bundle, which is built beside the program.
+        private final class Anchor {}
+
+        @discardableResult
+        func mocker(_ arguments: String...) throws -> Result {
+            let process = Process()
+            process.executableURL = Bundle(for: Anchor.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mocker")
+            process.arguments = arguments
+            process.currentDirectoryURL = folder
+            process.environment = [
+                "PATH": "/usr/bin:/bin", "HOME": root.path, "CFFIXED_USER_HOME": root.path,
+                "MOCKER_CONTAINER_CLI": root.appendingPathComponent("container").path,
+            ]
+            // Files, not pipes: nothing has to be read while it runs.
+            let (out, err) = (root.appendingPathComponent("out"), root.appendingPathComponent("err"))
+            for file in [out, err] { try Data().write(to: file) }
+            process.standardOutput = try FileHandle(forWritingTo: out)
+            process.standardError = try FileHandle(forWritingTo: err)
+            try process.run()
+            process.waitUntilExit()
+            return Result(
+                code: process.terminationStatus, out: try String(contentsOf: out, encoding: .utf8),
+                err: try String(contentsOf: err, encoding: .utf8))
+        }
+    }
+
+    private func machine(_ test: (Machine) async throws -> Void) async throws {
+        let machine = try Machine()
+        defer { try? FileManager.default.removeItem(at: machine.root) }
+        try await test(machine)
+    }
+
+    @Test("stop goes on after a name that fails, and one that has already stopped is no failure")
+    func stop() async throws {
+        try await machine { m in
+            try await m.add("old", running: false)
+            try await m.add("web")
+            let stopped = try m.mocker("stop", "old", "web")
+            #expect(stopped.code == 0, "\(stopped.err)")
+            #expect(stopped.out == "old\nweb\n")
+            #expect(try m.running == [])
+
+            try await m.add("web")
+            let partly = try m.mocker("stop", "nobody", "web")
+            #expect(partly.code == 1)
+            #expect(partly.out == "web\n")
+            #expect(partly.err.contains("nobody"))
+            #expect(try m.running == [])
+        }
+    }
+
+    @Test("rm goes on after a name that fails; only with -f is a missing one no failure")
+    func remove() async throws {
+        try await machine { m in
+            try await m.add("a", running: false)
+            let plain = try m.mocker("rm", "nobody", "a")
+            #expect(plain.code == 1)
+            #expect(plain.out == "a\n")
+
+            try await m.add("b")
+            let forced = try m.mocker("rm", "-f", "nobody", "b")
+            #expect(forced.code == 0)
+            #expect(forced.out == "b\n")
+            #expect(forced.err.contains("nobody"))
+            #expect(try await m.recorded() == [])
+        }
+    }
+
+    @Test("compose restart removes nothing of a service that is in another file")
+    func composeRestart() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n")
+            try await m.add("shop-web-1", service: "web")
+            try await m.add("shop-db-1", service: "db")
+            // The stand-in cannot run an image: what counts is what was taken away before.
+            try m.mocker("compose", "restart")
+            #expect(try m.running == ["shop-db-1"])
+            #expect(try await m.recorded() == ["shop-db-1"])
+        }
+    }
+
+    @Test("compose rm takes the stopped containers of this file, running ones only with --stop")
+    func composeRemove() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n  job: {image: job}\n")
+            try await m.add("shop-web-1", service: "web")
+            try await m.add("shop-job-1", service: "job", running: false)
+            try await m.add("shop-db-1", service: "db", running: false)
+
+            let forced = try m.mocker("compose", "rm", "--force")
+            #expect(forced.code == 0, "\(forced.err)")
+            #expect(forced.out == "Container shop-job-1  Removed\n")
+            #expect(try await m.recorded() == ["shop-web-1", "shop-db-1"])
+            #expect(try m.running == ["shop-web-1"])
+
+            let again = try m.mocker("compose", "rm", "--force")
+            #expect(again.code == 0)
+            #expect(again.out.isEmpty)
+            #expect(again.err.contains("No stopped containers"))
+
+            #expect(try m.mocker("compose", "rm", "--stop", "--force").out == "Container shop-web-1  Removed\n")
+            #expect(try m.running == [])
+            #expect(try await m.recorded() == ["shop-db-1"])
+        }
+    }
+
+    @Test("compose stop says which ones stopped")
+    func composeStop() async throws {
+        try await machine { m in
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web, depends_on: [db]}\n")
+            try await m.add("shop-db-1", service: "db")
+            try await m.add("shop-web-1", service: "web")
+            #expect(try m.mocker("compose", "stop").out == "Container shop-web-1  Stopped\nContainer shop-db-1  Stopped\n")
+            #expect(try m.running == [])
+        }
+    }
+
+    @Test("run never takes the name of a container that mocker did not make")
+    func generatedName() async throws {
+        try await machine { m in
+            try m.takeAllNames()
+            let run = try m.mocker("run", "-d", "alpine")
+            #expect(run.code != 0)
+            #expect(run.err.contains("no free container name"))
+            #expect(try await m.recorded() == [])
+        }
+    }
+
+    @Test("compose config fails for a file that up refuses, and prints whole paths")
+    func composeConfig() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web, networks: [missing]}\n")
+            #expect(try m.mocker("compose", "config", "-q").code != 0)
+            #expect(try m.mocker("compose", "config", "-q", "--no-consistency").code == 0)
+            try m.compose("services:\n  web: {image: web, volumes: [\"missing:/data\"]}\n")
+            #expect(try m.mocker("compose", "config", "-q").code != 0)
+
+            // The output may be saved in another folder.
+            try m.compose("services:\n  web: {image: web, volumes: [\"./data:/data\"]}\n")
+            let whole = try m.mocker("compose", "config").out
+            #expect(whole.contains("/shop/data:/data"))
+            let asWritten = try m.mocker("compose", "config", "--no-path-resolution").out
+            #expect(asWritten.contains("./data:/data"))
+        }
+    }
+
+    @Test("port and compose port print the address the port is bound to")
+    func port() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n")
+            try await m.add("shop-web-1", service: "web", port: "127.0.0.1:8080:80")
+            #expect(try m.mocker("port", "shop-web-1").out == "80/tcp -> 127.0.0.1:8080\n")
+            #expect(try m.mocker("port", "shop-web-1", "80").out == "127.0.0.1:8080\n")
+            #expect(try m.mocker("compose", "port", "web", "80").out == "127.0.0.1:8080\n")
+        }
+    }
+
+    @Test("logs keep blank lines, --tail counts, and an option without effect is named")
+    func logs() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n")
+            try await m.add("shop-web-1", service: "web")
+            #expect(try m.mocker("logs", "shop-web-1").out == "one\n\nthree\n")
+            #expect(try m.mocker("logs", "--tail", "2", "shop-web-1").out == "\nthree\n")
+            #expect(try m.mocker("compose", "logs", "--tail", "1").out == "three\n")
+            let since = try m.mocker("logs", "--since", "1h", "shop-web-1")
+            #expect(since.out == "one\n\nthree\n")
+            #expect(since.err.contains("--since"))
+        }
+    }
+
+    @Test("ps --last below zero shows every container")
+    func lastBelowZero() async throws {
+        try await machine { m in
+            try await m.add("web")
+            try await m.add("db")
+            let all = try m.mocker("ps", "-q", "--last=-1")
+            #expect(all.code == 0)
+            #expect(Set(all.out.split(separator: "\n")) == ["web", "db"])
+        }
+    }
+
+    @Test("network ls and volume ls: whole names, patterns and formats")
+    func lists() async throws {
+        try await machine { m async throws in
+            #expect(try m.mocker("network", "ls", "-q").out == "shop-with-a-long-name_default\n")
+            #expect(try m.mocker("network", "ls", "--format", #"{{.Name}}\t{{.Driver}}"#).out
+                == "shop-with-a-long-name_default\tnat\n")
+            #expect(try m.mocker("network", "ls", "-q", "--filter", "name=^shop$").out == "")
+            #expect(try m.mocker("volume", "ls", "-q", "--filter", "name=^data$", "--filter", "name=cache").out
+                == "cache\ndata\n")
+            #expect(try m.mocker("volume", "ls", "--filter", "name=cache", "--format", "json").out
+                == "{\"Driver\":\"local\",\"Name\":\"cache\"}\n")
+        }
+    }
+}
