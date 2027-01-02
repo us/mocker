@@ -188,7 +188,7 @@ public enum PortProtocol: String, Codable, Sendable {
 }
 
 /// Volume mount specification.
-public struct VolumeMount: Codable, Sendable, CustomStringConvertible {
+public struct VolumeMount: Codable, Equatable, Sendable, CustomStringConvertible {
     public var source: String
     public var destination: String
     public var readOnly: Bool
@@ -225,6 +225,61 @@ public struct VolumeMount: Codable, Sendable, CustomStringConvertible {
         // Docker allows several options here, such as `ro,z`.
         let readOnly = parts.count > 2 && parts[2].split(separator: ",").contains("ro")
         return VolumeMount(source: parts[0], destination: parts[1], readOnly: readOnly)
+    }
+}
+
+/// A value of `run --mount`, such as `type=bind,source=/src,target=/dst,readonly`.
+public enum MountOption: Sendable, Equatable {
+    case volume(VolumeMount)
+    case tmpfs(String)
+
+    public static func parse(_ value: String) throws -> MountOption {
+        func invalid(_ reason: String) -> MockerError {
+            .operationFailed("invalid argument \"\(value)\" for --mount: \(reason)")
+        }
+        var type = "volume"
+        var source = ""
+        var target = ""
+        var readOnly = false
+        for field in value.split(separator: ",", omittingEmptySubsequences: false) {
+            let parts = field.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let key = parts[0].lowercased()
+            let text = parts.count == 2 ? parts[1] : nil
+            switch (key, text) {
+            case ("type", let text?): type = text.lowercased()
+            case ("source", let text?), ("src", let text?): source = text
+            case ("target", let text?), ("dst", let text?), ("destination", let text?): target = text
+            case ("readonly", nil), ("ro", nil), ("readonly", "true"?), ("ro", "true"?), ("readonly", "1"?), ("ro", "1"?):
+                readOnly = true
+            case ("readonly", "false"?), ("ro", "false"?), ("readonly", "0"?), ("ro", "0"?):
+                readOnly = false
+            // Docker itself does nothing with it on Linux.
+            case ("consistency", _?): break
+            default: throw invalid("\"\(field)\" is not supported")
+            }
+        }
+        guard target.hasPrefix("/") else { throw invalid("target must be an absolute path") }
+        // It goes on as `source:target`.
+        guard !source.contains(":"), !target.contains(":") else { throw invalid("a path cannot contain \":\"") }
+
+        switch type {
+        case "bind":
+            guard !source.isEmpty else { throw invalid("source is required") }
+            let path = URL(fileURLWithPath: source).standardizedFileURL.path
+            guard FileManager.default.fileExists(atPath: path) else {
+                throw invalid("bind source path does not exist: \(path)")
+            }
+            return .volume(VolumeMount(source: path, destination: target, readOnly: readOnly))
+        case "volume":
+            guard !source.isEmpty else { throw invalid("a volume without a name is not supported, give it a source") }
+            guard !source.contains("/") else { throw invalid("a path as source needs type=bind") }
+            return .volume(VolumeMount(source: source, destination: target, readOnly: readOnly))
+        case "tmpfs":
+            guard source.isEmpty, !readOnly else { throw invalid("a tmpfs has no source and cannot be read only") }
+            return .tmpfs(target)
+        default:
+            throw invalid("type \"\(type)\" is not supported")
+        }
     }
 }
 

@@ -85,7 +85,7 @@ mocker run [OPTIONS] IMAGE [COMMAND...]
 | `--init` | | Run an init inside the container |
 | `--dns` | | Set custom DNS servers |
 | `--add-host` | | Add a custom host-to-IP mapping (host:ip) |
-| `--mount` | | Attach a filesystem mount to the container |
+| `--mount` | | Mount a folder, volume or tmpfs: `type=bind,source=PATH,target=PATH[,readonly]`, `type=volume,source=NAME,...`, `type=tmpfs,target=PATH`. Other keys are an error |
 | `--read-only` | | Mount the container's root filesystem as read only |
 | `--tmpfs` | | Mount a tmpfs directory |
 | `--shm-size` | | Size of /dev/shm |
@@ -163,7 +163,7 @@ mocker run [OPTIONS] IMAGE [COMMAND...]
 | `--volume-driver` | | Optional volume driver for the container |
 | `--volumes-from` | | Mount volumes from the specified container(s) |
 
-Accepted for compatibility, without effect; mocker names them in a warning (`--hostname` only if it differs from `--name`, `--pull` only if it is not `missing`): `--annotation`, `--attach`, `--blkio-weight`, `--blkio-weight-device`, `--cap-add`, `--cap-drop`, `--cgroup-parent`, `--cgroupns`, `--cpu-period`, `--cpu-quota`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--device`, `--device-cgroup-rule`, `--device-read-bps`, `--device-read-iops`, `--device-write-bps`, `--device-write-iops`, `--domainname`, `--gpus`, `--group-add`, `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--hostname`, `--init`, `--ip`, `--ip6`, `--ipc`, `--isolation`, `--label-file`, `--link`, `--link-local-ip`, `--log-driver`, `--log-opt`, `--mac-address`, `--memory-reservation`, `--memory-swap`, `--memory-swappiness`, `--mount`, `--network-alias`, `--no-healthcheck`, `--oom-kill-disable`, `--oom-score-adj`, `--pid`, `--pids-limit`, `--privileged`, `--publish-all`, `--pull`, `--read-only`, `--restart`, `--runtime`, `--security-opt`, `--shm-size`, `--stop-signal`, `--stop-timeout`, `--storage-opt`, `--sysctl`, `--ulimit`, `--use-api-socket`, `--userns`, `--uts`, `--volume-driver`, `--volumes-from`.
+Accepted for compatibility, without effect; mocker names them in a warning (`--hostname` only if it differs from `--name`, `--pull` only if it is not `missing`): `--annotation`, `--attach`, `--blkio-weight`, `--blkio-weight-device`, `--cap-add`, `--cap-drop`, `--cgroup-parent`, `--cgroupns`, `--cpu-period`, `--cpu-quota`, `--cpu-rt-period`, `--cpu-rt-runtime`, `--cpu-shares`, `--cpuset-cpus`, `--cpuset-mems`, `--device`, `--device-cgroup-rule`, `--device-read-bps`, `--device-read-iops`, `--device-write-bps`, `--device-write-iops`, `--domainname`, `--gpus`, `--group-add`, `--health-cmd`, `--health-interval`, `--health-retries`, `--health-start-interval`, `--health-start-period`, `--health-timeout`, `--hostname`, `--init`, `--ip`, `--ip6`, `--ipc`, `--isolation`, `--label-file`, `--link`, `--link-local-ip`, `--log-driver`, `--log-opt`, `--mac-address`, `--memory-reservation`, `--memory-swap`, `--memory-swappiness`, `--network-alias`, `--no-healthcheck`, `--oom-kill-disable`, `--oom-score-adj`, `--pid`, `--pids-limit`, `--privileged`, `--publish-all`, `--pull`, `--read-only`, `--restart`, `--runtime`, `--security-opt`, `--shm-size`, `--stop-signal`, `--stop-timeout`, `--storage-opt`, `--sysctl`, `--ulimit`, `--use-api-socket`, `--userns`, `--uts`, `--volume-driver`, `--volumes-from`.
 
 ### `mocker create` [unsupported]
 

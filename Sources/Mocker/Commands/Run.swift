@@ -80,7 +80,7 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
     @Option(name: .customLong("add-host"), parsing: .singleValue, help: "Add a custom host-to-IP mapping (host:ip)")
     var addHost: [String] = []
 
-    @Option(name: .long, parsing: .singleValue, help: "Attach a filesystem mount to the container")
+    @Option(name: .long, parsing: .singleValue, help: "Mount a folder, volume or tmpfs (type=bind,source=PATH,target=PATH[,readonly])")
     var mount: [String] = []
 
     @Flag(name: .customLong("read-only"), help: "Mount the container's root filesystem as read only")
@@ -354,7 +354,6 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
         if pull != "missing" { ignored.append("--pull") }
         if restart != "no" { ignored.append("--restart") }
         if hostname != nil && hostname != name { ignored.append("--hostname") }
-        if !mount.isEmpty { ignored.append("--mount") }
         if shmSize != nil { ignored.append("--shm-size") }
         if stopSignal != "SIGTERM" { ignored.append("--stop-signal") }
         if stopTimeout != nil { ignored.append("--stop-timeout") }
@@ -426,7 +425,14 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
         }
 
         let ports = try publish.map { try PortMapping.parse($0) }
-        let volumes = try volume.map { try VolumeMount.parse($0) }
+        var volumes = try volume.map { try VolumeMount.parse($0) }
+        var tmpfs = self.tmpfs
+        for item in mount {
+            switch try MountOption.parse(item) {
+            case .volume(let volume): volumes.append(volume)
+            case .tmpfs(let path): tmpfs.append(path)
+            }
+        }
         let labels = Dictionary(
             label.compactMap { item -> (String, String)? in
                 let parts = item.split(separator: "=", maxSplits: 1)
