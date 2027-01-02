@@ -237,6 +237,29 @@ struct ComposeConfigTests {
         #expect(reparsed.services["app"]?.environment["URL"] == "http://example.com:8080")
     }
 
+    @Test("config output holds no control character, and reading it gives the same values")
+    func composeConfigEscapesControlCharacters() throws {
+        let file = try ComposeFile.parse(#"""
+        services:
+          "a\eb":
+            image: "img\e[2K\r:1"
+            command: ["x\r\ny", "\u2028"]
+            environment: {KEY: "v\e[1A\t"}
+            build: {context: "/c\ed", args: {"k\e": "1"}}
+            ports: ["80\e:80"]
+        volumes: {"v\e": {}}
+        """#)
+        let output = ComposeConfig.renderConfig(composeFile: file, projectName: "proj")
+        let raw = output.unicodeScalars.filter { $0 != "\n" && $0.properties.generalCategory == .control }
+        #expect(raw.isEmpty, "\(output.debugDescription)")
+
+        let service = try #require(ComposeFile.parse(output).services["a\u{1B}b"])
+        #expect(service.image == "img\u{1B}[2K\r:1")
+        #expect(service.command == ["x\r\ny", "\u{2028}"])
+        #expect(service.environment["KEY"] == "v\u{1B}[1A\t")
+        #expect(service.build?.args == ["k\u{1B}": "1"])
+    }
+
     @Test("relative paths become absolute, other sources stay")
     func composeConfigAnchorsPaths() throws {
         var compose = try ComposeFile.parse("""
