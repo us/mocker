@@ -60,12 +60,12 @@ struct FakeRuntimeCLITests {
 
         /// A container mocker has on record; `service` makes it one of the Compose project `shop`.
         func add(_ name: String, service: String? = nil, running: Bool = true, port: String? = nil,
-                 labels extra: [String: String] = [:]) async throws {
+                 address: String = "", labels extra: [String: String] = [:]) async throws {
             let labels = service.map { ["com.mocker.compose.project": "shop", "com.mocker.compose.service": $0] }
             try await store.save(ContainerInfo(
                 id: name, name: name, image: "alpine", state: running ? .running : .exited, status: "", created: .now,
                 ports: port.map { [try PortMapping.parse($0)] } ?? [],
-                labels: (labels ?? [:]).merging(extra) { _, new in new }))
+                labels: (labels ?? [:]).merging(extra) { _, new in new }, networkAddress: address))
             if running { try Data().write(to: live.appendingPathComponent(name)) }
         }
 
@@ -261,6 +261,19 @@ struct FakeRuntimeCLITests {
             #expect(failed.err.contains("no such kernel"), "\(failed.err)")
             #expect(!failed.out.contains("Started"))
             #expect(try m.calls.contains("start shop-web-1"))
+        }
+    }
+
+    @Test("the running services learn each other's address also when a start fails")
+    func composeStartFailsAndNamesAreWritten() async throws {
+        try await machine { m in
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web}\n  job: {image: job}\n")
+            try await m.add("shop-db-1", service: "db", address: "10.0.0.2")
+            try await m.add("shop-web-1", service: "web", address: "10.0.0.3")
+            try await m.add("shop-job-1", service: "job", running: false)
+            try m.breakStart()
+            #expect(try m.mocker("compose", "start").code != 0)
+            #expect(try m.calls.contains { $0.hasPrefix("exec") && $0.contains("shop-web-1 cat") })
         }
     }
 
