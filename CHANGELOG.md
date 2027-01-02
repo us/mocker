@@ -12,6 +12,78 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 * **image inspect:** `mocker image inspect` and `mocker inspect --type=image` now return Docker-compatible `ImageInspect` JSON arrays with PascalCase keys instead of the previous lowercase `ImageInfo` object shape.
 * **MockerKit:** `ImageManager.inspect(_:platform:)` returns `ImageInspect` instead of `ImageInfo`.
 
+## [0.9.11](https://github.com/us/mocker/compare/v0.9.10...v0.9.11) (2027-01-02)
+
+
+### Features
+
+* **compose:** pass cap_add, cap_drop, init and ulimits ([3626b57](https://github.com/us/mocker/commit/3626b574a12ce3673534b224c2720b4d855cbef8))
+* **compose:** run a one-off from the service definition ([c59c5f9](https://github.com/us/mocker/commit/c59c5f967e8e44736425e184d466c5cd953efb2d))
+* **compose:** select services by profiles ([4889deb](https://github.com/us/mocker/commit/4889deb8fb1df4dca30d116538be889cbb79a24b))
+* **compose:** wait for a healthy dependency ([c4d013e](https://github.com/us/mocker/commit/c4d013e7ab7ed180866ef2fa9a8ce6656c376844))
+* make container prune remove the stopped containers ([62458f3](https://github.com/us/mocker/commit/62458f3d8f8a37a1ea9aa72267c2a49e84c955a1))
+* **run:** mount what --mount names ([a5db575](https://github.com/us/mocker/commit/a5db575766bf14b24e1a01333aba239f01d347a6))
+* **run:** pass security and resource options to the runtime ([4d609be](https://github.com/us/mocker/commit/4d609be4150350ff20a26f1d6e44e1bbd4aed3ef))
+
+
+### Bug Fixes
+
+* act only on the container that was named ([dbf91d1](https://github.com/us/mocker/commit/dbf91d1c5743c634a91f62774dd03d26f8164dfc))
+* **compose:** ask for a project name when the folder gives none ([8556b83](https://github.com/us/mocker/commit/8556b833af108a18329667f3c1970c7e8f8efdaf))
+* **compose:** create containers without starting them ([8de80a4](https://github.com/us/mocker/commit/8de80a455a9fecc7b61223941d997825e845dbb1))
+* **compose:** escape control characters in config output ([6e4dcb1](https://github.com/us/mocker/commit/6e4dcb194521a032061eca123a80e3e9ab1ae8da))
+* **compose:** fail up when a container cannot be replaced ([316e53c](https://github.com/us/mocker/commit/316e53cbd07d7032cc66b423b70c9fcb46d6e66e))
+* **compose:** fill in variables by the rules of docker compose ([935b7d4](https://github.com/us/mocker/commit/935b7d4fe15042ded6ebdb42beef6501153bdbd6))
+* **compose:** keep numbers, empty values and paths in config output ([4558051](https://github.com/us/mocker/commit/4558051f213e88b8fd06682fb06cf8fe8d39e218))
+* **compose:** keep rm to the services of the given file ([181c3b5](https://github.com/us/mocker/commit/181c3b5474bf2cc7d5a75afb878d76ae0e74a3f9))
+* **compose:** keep the data when a volume is declared late ([2a714a5](https://github.com/us/mocker/commit/2a714a5eb52e5eaf62d92564ed39c517e7bad8ef))
+* **compose:** match an image written with its docker.io name ([e906815](https://github.com/us/mocker/commit/e90681588e6cd84c5863dcefebc4aded0411dd19))
+* **compose:** merge files by docker compose rules, read env_file and user ([3c75a63](https://github.com/us/mocker/commit/3c75a63d84edc29e6e342f2d1db88cd540a0b572))
+* **compose:** name the keys that have no effect ([dc1e9d1](https://github.com/us/mocker/commit/dc1e9d1e01b586f2db37c37101af576302405158))
+* **compose:** never drop a volume entry without a word ([604a494](https://github.com/us/mocker/commit/604a4943f66a3fb08e72a05cbdf413de121461c6))
+* **compose:** prepare images and config before removing containers ([a53378b](https://github.com/us/mocker/commit/a53378b4f5e26b3e9737e106da48a900c99940a2))
+* **compose:** print the whole file in config and check it like up ([b516ad6](https://github.com/us/mocker/commit/b516ad6b8cace85f35f99d018b8be5b851ed263c))
+* **compose:** read values the way docker compose does ([909d3c8](https://github.com/us/mocker/commit/909d3c8cd8561cef3245d3a504d3eb0669b873c0))
+* **compose:** refuse --abort-on-container-failure ([89b044e](https://github.com/us/mocker/commit/89b044e99c881448dc2acfec88850c0c138f4746))
+* **compose:** refuse --exit-code-from and --abort-on-container-exit ([949d2d6](https://github.com/us/mocker/commit/949d2d6f4cf966e942c6ae14f4b40fd02ac11d22))
+* **compose:** remove only the containers that were asked for ([64107af](https://github.com/us/mocker/commit/64107aff73c7ba7d8752dead51b3962ec0399e11))
+* **compose:** replace a container whose image changed ([0b36af7](https://github.com/us/mocker/commit/0b36af7943a46442d92b13c9066e4488e17e4bdb))
+* **compose:** report a failed start and refresh service names ([5496e13](https://github.com/us/mocker/commit/5496e1318c05f6f915d0d3096bbd92e0b07e46e7))
+* **compose:** restart the other services when one does not start ([039c497](https://github.com/us/mocker/commit/039c497523d2aaa779b963b9368ed64248533e62))
+* **compose:** stop warning that env_file and user are ignored ([e1cca96](https://github.com/us/mocker/commit/e1cca96b4245aab4dfb52976acbec19871d8698a))
+* **compose:** take -f after logs and rm as follow and force ([0325062](https://github.com/us/mocker/commit/03250629e1a89de374a044e0177d919f9c81d611))
+* **compose:** take no name from a file that only repeats the missing one ([0b209f4](https://github.com/us/mocker/commit/0b209f481e1b34cc7b3e3e0f82bc6379e299fbaf))
+* **compose:** wait before removing, and go on without a healthcheck ([c1f984a](https://github.com/us/mocker/commit/c1f984ac343ae83485452318d816984297b16b0c))
+* **compose:** warn only about options that really do nothing ([88afee7](https://github.com/us/mocker/commit/88afee7b229917d06933650c43f407e92dacfe1d))
+* **compose:** write service names after a start that failed ([4c6a809](https://github.com/us/mocker/commit/4c6a809fbc8c895f8b345670137b9a4d0802fb1b))
+* **compose:** write service names as root ([4f497d8](https://github.com/us/mocker/commit/4f497d8772e2adc7590b8e984234d5490bc167b6))
+* go on after a name that fails, as docker does ([a3f3b6c](https://github.com/us/mocker/commit/a3f3b6c8db9edf0ceb814eac361c8ead4ea83bef))
+* go on after a refused delete and report it at the end ([d37f4df](https://github.com/us/mocker/commit/d37f4df846bd7656eb0110b895535495a86df226))
+* **info:** name the architecture as docker info does ([3c6a610](https://github.com/us/mocker/commit/3c6a6107a17b86ad1babce8f441fab294e8701f0))
+* **list:** read --format and --filter of the lists as Docker does ([b104e3c](https://github.com/us/mocker/commit/b104e3c8f2efd991fd631a01517a354751582997))
+* **list:** try a name filter on the plain name only ([84faa7f](https://github.com/us/mocker/commit/84faa7f30b7c3b7ecf24eaaca2486f77f7c518ca))
+* **logs:** end with an error when the runtime refuses the logs ([394d7e7](https://github.com/us/mocker/commit/394d7e79498fd9e6609a03cdf216985f34778390))
+* **logs:** keep blank lines and take --tail in compose logs ([45cd439](https://github.com/us/mocker/commit/45cd43936b31552ca63fe3ebd406b6dae73d285d))
+* pass the signal and timeout of kill, stop and restart on ([dac4f0f](https://github.com/us/mocker/commit/dac4f0f75471ae43158c8609cf214c50cb42b6fa))
+* **port:** show the address a port is really bound to ([534b81e](https://github.com/us/mocker/commit/534b81ef39e69ae029b23b0207fa5eb94f9ce007))
+* **pull:** ask the registry also when the image is here ([22545b7](https://github.com/us/mocker/commit/22545b79f377f00ad39ec4883411e4c7ae70d407))
+* read memory sizes such as 512mb, and refuse invalid ones ([04ce924](https://github.com/us/mocker/commit/04ce924e8c9ed8ac98c2415027c493291426eda4))
+* **rm:** import Foundation for the message on stderr ([21a7a53](https://github.com/us/mocker/commit/21a7a53181b381cf3acc61a645a2364b4b07b46a))
+* **rm:** keep the record of a container the runtime did not delete ([2dc9beb](https://github.com/us/mocker/commit/2dc9beb742cc4db1d9d300c3d1f3db7ce96a381e))
+* **run:** forget a detached --rm container once it has exited ([8a17b59](https://github.com/us/mocker/commit/8a17b59d2f520dd21885840fe5e0191ac3353ce4))
+* **run:** never take the generated name of a foreign container ([dbb46c2](https://github.com/us/mocker/commit/dbb46c27e1a4400c69bc97d1a210ead49dd9250c))
+* **run:** stop looking for a free name after 20 tries ([a4a0a7e](https://github.com/us/mocker/commit/a4a0a7e197a6daffa70e5572095e5ba59ed045e9))
+* say which accepted options have no effect ([280168b](https://github.com/us/mocker/commit/280168b68aa32382dbeedc61a8634f376174a6e2))
+* **serve:** leave a socket alone that another process listens on ([9c517b3](https://github.com/us/mocker/commit/9c517b3f99f9492a5a65601fa03b1916c9816534))
+* stop passing Apple's container CLI flags and verbs it lacks ([3ca0c55](https://github.com/us/mocker/commit/3ca0c5501db10618e713f6395f92887556a1f7e8))
+* **volume:** refuse to remove a volume that a container mounts ([0b6c332](https://github.com/us/mocker/commit/0b6c332eca7bb6e6731d9053f7c98c4e9564c93f))
+* **wait:** stop printing an exit code the runtime does not give ([f5056d6](https://github.com/us/mocker/commit/f5056d6d30884f22379ecaa722d2b05e52dc854e))
+
+
+### Performance Improvements
+
+* **stop:** stop several containers at once ([f11781c](https://github.com/us/mocker/commit/f11781c6bc112305c02e8f5728fb8ff8d573f69e))
+
 ## [0.9.10](https://github.com/us/mocker/compare/v0.9.9...v0.9.10) (2026-10-28)
 
 
