@@ -321,6 +321,8 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
 
     var ignoredOptions: [String] {
         var ignored: [String] = []
+        // `container run` has no such flag, and rewrites /etc/hosts itself at every start.
+        if !addHost.isEmpty { ignored.append("--add-host") }
         if gpus != nil { ignored.append("--gpus") }
         if !device.isEmpty { ignored.append("--device") }
         if !capAdd.isEmpty { ignored.append("--cap-add") }

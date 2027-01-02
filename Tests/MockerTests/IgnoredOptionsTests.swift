@@ -50,6 +50,8 @@ struct IgnoredOptionsTests {
         #expect(try NetworkCreate.parse(["--internal", "net"]).ignoredOptions == ["--internal"])
         #expect(try Build.parse(["-t", "a", "--load", "--provenance=false", "."]).ignoredOptions.isEmpty)
         #expect(try Build.parse(["--secret", "id=a", "--push", "."]).ignoredOptions == ["--push", "--secret"])
+        #expect(try Build.parse(["--builder", "remote", "."]).ignoredOptions == ["--builder"])
+        #expect(try Run.parse(["--add-host", "db:10.0.0.2", "alpine"]).ignoredOptions == ["--add-host"])
     }
 
     @Test("logs, exec, update, network connect, compose logs and build")

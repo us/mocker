@@ -144,10 +144,6 @@ public actor ContainerEngine {
             args += ["--dns", d]
         }
 
-        for host in containerConfig.addHost {
-            args += ["--add-host", host]
-        }
-
         // Apple CLI supported flags
         if let hostname = containerConfig.hostname, !hostname.isEmpty {
             // Note: Apple CLI uses --name for hostname — we pass a separate --name above

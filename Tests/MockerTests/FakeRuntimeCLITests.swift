@@ -45,7 +45,6 @@ struct FakeRuntimeCLITests {
                   volume) echo '\(volumes)' ;;
                   start) [ -e ../broken-start ] && { echo 'Error: no such kernel' >&2; exit 1; }; touch "./$2" ;;
                   stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
-                  images) echo 'NAME TAG DIGEST'; [ -e ../image ] && echo "shop-web latest $(cat ../image)" ;;
                   build) [ ! -e ../broken-build ] ;;
                   run)
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
@@ -85,7 +84,12 @@ struct FakeRuntimeCLITests {
 
         /// The ID the image of the service `web` has from now on.
         func image(_ id: String) throws {
-            try id.write(to: root.appendingPathComponent("image"), atomically: true, encoding: .utf8)
+            let store = root.path + "/.mocker/oci-store"
+            try FileManager.default.createDirectory(atPath: store, withIntermediateDirectories: true)
+            let digest = "sha256:" + String(repeating: id, count: 64 / id.count + 1).prefix(64)
+            try """
+                {"shop-web:latest":{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"\(digest)","size":1}}
+                """.write(toFile: store + "/state.json", atomically: true, encoding: .utf8)
         }
 
         func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
