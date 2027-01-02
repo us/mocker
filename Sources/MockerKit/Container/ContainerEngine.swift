@@ -39,10 +39,7 @@ public actor ContainerEngine {
     // MARK: - Create (without starting)
 
     public func create(_ containerConfig: ContainerConfig) async throws -> ContainerInfo {
-        // Apple's container CLI does not support create-without-start.
-        throw MockerError.operationFailed(
-            "container create is not supported by Apple Containerization runtime. Use 'mocker run' instead."
-        )
+        try await make(containerConfig, start: false)
     }
 
     // MARK: - Run
@@ -55,17 +52,23 @@ public actor ContainerEngine {
     }
 
     public func run(_ containerConfig: ContainerConfig) async throws -> ContainerInfo {
+        try await make(containerConfig, start: true)
+    }
+
+    private func make(_ containerConfig: ContainerConfig, start: Bool) async throws -> ContainerInfo {
         var containerConfig = containerConfig
         containerConfig.image = try await resolvedImage(containerConfig.image)
         let name = try await claimName(containerConfig)
 
-        let args = Self.buildRunArguments(name: name, config: containerConfig)
+        // `container create` takes the options of `run`, except `-d`.
+        var args = Self.buildRunArguments(name: name, config: containerConfig, attached: !start)
+        if !start { args[0] = "create" }
 
         let (output, exitCode) = try await runCLI(args)
 
         guard exitCode == 0 else {
             let msg = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw MockerError.operationFailed(msg.isEmpty ? "container run failed" : msg)
+            throw MockerError.operationFailed(msg.isEmpty ? "container \(args[0]) failed" : msg)
         }
 
         // output is the container ID/name
@@ -74,6 +77,10 @@ public actor ContainerEngine {
         // Fetch real state from the container CLI
         var info = try await fetchContainerInfo(id: assignedID, name: name, config: containerConfig)
         info.rm = containerConfig.rm ? true : nil
+        if !start {
+            info.state = .created
+            info.status = ContainerState.created.displayString
+        }
         try await store.save(info)
 
         // Ports are now published natively by the container runtime (see

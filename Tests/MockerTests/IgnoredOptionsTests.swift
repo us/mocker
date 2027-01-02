@@ -33,7 +33,7 @@ struct IgnoredOptionsTests {
     func compose() throws {
         #expect(try ComposeUp.parse(["-d", "--build", "--force-recreate", "--pull", "missing"]).ignoredOptions.isEmpty)
         #expect(try ComposeUp.parse(["--no-start", "--scale", "web=3", "--remove-orphans", "--wait"]).ignoredOptions
-            == ["--no-start", "--remove-orphans", "--scale", "--wait"])
+            == ["--remove-orphans", "--scale", "--wait"])
         #expect(try ComposeCreate.parse(["--scale", "web=3"]).ignoredOptions == ["--scale"])
         #expect(try ComposeRun.parse(["--rm", "-e", "A=1", "--no-deps", "web"]).ignoredOptions.isEmpty)
         #expect(try ComposeRun.parse(["-u", "1000", "--cap-drop", "ALL", "--env-from-file", ".env", "web"]).ignoredOptions

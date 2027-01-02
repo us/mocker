@@ -73,7 +73,7 @@ services that set it. The file still runs. These keys are honoured:
 | `networks.<name>` | `driver` (`bridge`), `name`, `external` |
 | `volumes.<name>` | `name`, `external` |
 
-With `depends_on: {db: {condition: service_healthy}}`, `up`, `create` and `run` start the service only when the
+With `depends_on: {db: {condition: service_healthy}}`, `up` and `run` start the service only when the
 `healthcheck` of `db` has passed. mocker runs the check itself, in the container, and only while it waits: no health
 status is kept or shown, and the `HEALTHCHECK` of an image is not read. The first try is made at once and does not count
 towards `retries`. When `db` exits or is unhealthy, the service is not started and the command fails; with
