@@ -68,6 +68,7 @@ struct FakeRuntimeCLITests {
                   build) echo built; [ ! -e ../broken-build ] ;;
                   run)
                     [ -e ../interrupt ] && { kill -INT $PPID; sleep 1; }
+                    printf '%s\\n' "$@" > ../run-args
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
                     touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
                   exec) [ "$6" != tee ] || cat >/dev/null; [ -e ../lenient ] ;;
@@ -109,6 +110,14 @@ struct FakeRuntimeCLITests {
 
         func compose(_ yaml: String) throws {
             try yaml.write(to: folder.appendingPathComponent("compose.yaml"), atomically: true, encoding: .utf8)
+        }
+
+        /// What the last `container run` was given.
+        var runArguments: [String] {
+            get throws {
+                try String(contentsOf: root.appendingPathComponent("run-args"), encoding: .utf8)
+                    .split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init)
+            }
         }
 
         func dockerfile() throws {
@@ -810,6 +819,76 @@ struct FakeRuntimeCLITests {
             #expect(whole.contains("/shop/data:/data"))
             let asWritten = try m.mocker("compose", "config", "--no-path-resolution").out
             #expect(asWritten.contains("./data:/data"))
+        }
+    }
+
+    @Test("without its env_file a project can be taken down, not started")
+    func envFileGone() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web, env_file: gone.env}\n")
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code != 0)
+            #expect(up.err.contains("gone.env"), "\(up.err)")
+            #expect(try m.mocker("compose", "config").code != 0)
+
+            try await m.add("shop-web-1", service: "web")
+            let down = try m.mocker("compose", "down")
+            #expect(down.code == 0, "\(down.err)")
+            #expect(try m.running.isEmpty)
+            #expect(try m.calls.allSatisfy { !$0.hasPrefix("run ") })
+        }
+    }
+
+    @Test("up hands the runtime what the files say, key by key")
+    func runArguments() async throws {
+        try await machine { m in
+            try m.image("0123456789ab")
+            try "FILE=from-file\n".write(to: m.folder.appendingPathComponent("web.env"), atomically: true, encoding: .utf8)
+            try m.compose("""
+                services:
+                  web:
+                    image: shop-web:latest
+                    build: .
+                    entrypoint: /bin/sh -c
+                    command: '"echo a  b"'
+                    env_file: web.env
+                    environment: [MODE=dev]
+                    ports: [{target: 80, published: 8080, host_ip: 127.0.0.1}]
+                    volumes: ["./a:/a", "./b:/b:ro"]
+                    user: "1000:1000"
+                    working_dir: /app
+                    labels: [own=1]
+                    cpus: 2
+                    mem_limit: 512m
+                    platform: linux/arm64
+                """)
+            for dir in ["a", "b"] {
+                try FileManager.default.createDirectory(
+                    at: m.folder.appendingPathComponent(dir), withIntermediateDirectories: true)
+            }
+            try """
+                services:
+                  web:
+                    volumes: ["./b:/c"]
+                """.write(to: m.folder.appendingPathComponent("over.yaml"), atomically: true, encoding: .utf8)
+
+            let up = try m.mocker("compose", "-f", "compose.yaml", "-f", "over.yaml", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+
+            // Variables and labels come in no fixed order: each flag is compared with its value.
+            let arguments = try m.runArguments
+            let image = try #require(arguments.firstIndex(of: "shop-web:latest"))
+            #expect(Array(arguments[image...]) == ["shop-web:latest", "-c", "echo a  b"])
+            #expect(arguments.first == "run")
+            #expect(arguments[image - 1] == "-d")
+            let pairs = stride(from: 1, to: image - 1, by: 2).map { "\(arguments[$0]) \(arguments[$0 + 1])" }
+                .filter { !$0.hasPrefix("-l com.mocker.") }
+            let folder = m.folder.resolvingSymlinksInPath().path
+            #expect(pairs.map { $0.replacingOccurrences(of: m.folder.path, with: folder) }.sorted() == [
+                "--arch arm64", "--entrypoint /bin/sh", "--name shop-web-1", "--network shop-default", "--os linux",
+                "--user 1000:1000", "-c 2", "-e FILE=from-file", "-e MODE=dev", "-l own=1", "-m 512M",
+                "-p 127.0.0.1:8080:80/tcp", "-v \(folder)/a:/a", "-v \(folder)/b:/b:ro", "-v \(folder)/b:/c", "-w /app",
+            ])
         }
     }
 

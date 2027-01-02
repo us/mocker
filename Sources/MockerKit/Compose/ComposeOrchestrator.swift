@@ -68,6 +68,7 @@ public actor ComposeOrchestrator {
         forceRecreate: Bool = false,
         noRecreate: Bool = false
     ) async throws -> [ComposeEvent] {
+        try composeFile.checkEnvFiles()
         var events: [ComposeEvent] = []
 
         try composeFile.validateNetworkReferences()
@@ -551,6 +552,7 @@ public actor ComposeOrchestrator {
         // Pulled, built and parsed first: a failure leaves the containers as they are.
         let names = (service.map { [$0] } ?? composeFile.serviceOrder()).filter { composeFile.services[$0] != nil }
         var configs: [(serviceName: String, config: ContainerConfig)] = []
+        try composeFile.checkEnvFiles(names)
         for serviceName in names {
             guard let svc = composeFile.services[serviceName] else { continue }
             try await prepareImage(svc)
@@ -911,6 +913,7 @@ public actor ComposeOrchestrator {
             workingDir: service.workingDir,
             hostname: service.hostname,
             restartPolicy: service.restart.flatMap { RestartPolicy(rawValue: $0) } ?? .no,
+            user: service.user,
             entrypoint: exec.entrypoint,
             platform: service.platform,
             // The runtime has no restart policy and no soft limits; those are not enforced.
