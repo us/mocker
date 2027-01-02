@@ -387,7 +387,12 @@ public actor ContainerEngine {
 
         await portProxy.stop(containerID: container.id)
 
-        _ = try? await runCLI(["delete", container.name])
+        let (output, status) = try await runCLI(["delete", container.name])
+        // A refused delete keeps our record, or the container would stay behind unseen. One the
+        // runtime no longer has is removed all the same.
+        if status != 0, await exists(container.name) != false {
+            throw Self.runtimeError(output, fallback: "failed to remove container \(container.name)")
+        }
         try await store.delete(container.id)
         return container
     }

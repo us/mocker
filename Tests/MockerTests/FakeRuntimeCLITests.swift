@@ -686,6 +686,23 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("rm keeps the record when the runtime refuses; one the runtime no longer has is removed")
+    func refusedRemove() async throws {
+        try await machine { m in
+            try await m.add("web", running: false)
+            try m.refuse()
+            let refused = try m.mocker("rm", "web")
+            #expect(refused.code == 1)
+            #expect(refused.out.isEmpty)
+            #expect(refused.err.contains("runtime says no to delete"))
+            #expect(try await m.recorded() == ["web"])
+
+            try m.forget("web")
+            #expect(try m.mocker("rm", "web").code == 0)
+            #expect(try await m.recorded() == [])
+        }
+    }
+
     @Test("run refuses a memory size it cannot read")
     func invalidMemory() async throws {
         try await machine { m in
