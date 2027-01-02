@@ -9,8 +9,9 @@ struct ComposeVariables {
     /// Variables that were used without a value and without a default.
     private(set) var unset: Set<String> = []
 
-    init(fixed: [String: String]) {
+    init(fixed: [String: String], fromFiles: [String: String] = [:]) {
         self.fixed = fixed
+        self.fromFiles = fromFiles
     }
 
     // MARK: - Compose values
@@ -38,10 +39,16 @@ struct ComposeVariables {
         return value
     }
 
-    /// `KEY:` without a value under `environment` or `build.args` takes the value of the shell or
+    /// `KEY:` without a value under `environment` or `build.args`, or `- KEY` in `environment`, takes the value of the shell or
     /// the env file; without one there, the variable is not set.
     func fillInherited(_ file: [String: Any]) -> [String: Any] {
         func fill(_ value: Any?) -> Any? {
+            if let list = value as? [Any] {
+                return list.compactMap { item -> Any? in
+                    guard let key = item as? String, !key.contains("=") else { return item }
+                    return lookup(key).map { "\(key)=\($0)" }
+                }
+            }
             guard let map = value as? [String: Any] else { return value }
             return Dictionary(uniqueKeysWithValues: map.compactMap { key, item in
                 item is NSNull ? lookup(key).map { (key, $0 as Any) } : (key, item)
@@ -178,6 +185,8 @@ struct ComposeVariables {
             let line = rest.prefix { $0 != "\n" }
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             guard !trimmed.hasPrefix("#"), let separator = line.firstIndex(where: { $0 == "=" || $0 == ":" }) else {
+                // A name alone takes the value of the shell or an earlier file.
+                if !trimmed.hasPrefix("#"), let value = lookup(trimmed) { fromFiles[trimmed] = value }
                 rest = rest[line.endIndex...].dropFirst()
                 continue
             }

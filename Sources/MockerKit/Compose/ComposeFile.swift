@@ -166,11 +166,18 @@ public struct ComposeFile: Sendable {
               let expanded = try known.expandTree(raw) as? [String: Any] else {
             throw MockerError.composeParseError("Invalid YAML structure")
         }
-        let dict = known.fillInherited(expanded)
-        var own = try parse(dict)
+        var own = try parse(known.fillInherited(expanded), replaced: try replacedKeys(in: content))
         own.unsetVariables = known.unset
+        // An `env_file` is read after the merge, with the variables of the file that names it.
+        for (name, service) in own.services {
+            own.services[name]?.envFiles = service.envFiles.map { file in
+                var file = file
+                file.variables = known.all
+                return file
+            }
+        }
 
-        guard let includes = try parseIncludes(dict["include"]), !includes.isEmpty else {
+        guard let includes = try parseIncludes(expanded["include"]), !includes.isEmpty else {
             return own
         }
 
@@ -275,12 +282,17 @@ public struct ComposeFile: Sendable {
         }
     }
 
-    /// Rewrite every service's relative bind-mount sources and build context to
+    /// Rewrite every service's relative bind-mount sources, env files and build context to
     /// absolute paths under `dir`. Named volumes, anonymous volumes and
     /// already-absolute paths are left untouched.
     public mutating func anchorRelativePaths(to dir: URL) {
         for (name, service) in services {
             services[name]?.volumes = service.volumes.map { Self.anchorVolumeSpec($0, to: dir) }
+            services[name]?.envFiles = service.envFiles.map { file in
+                var file = file
+                file.path = Self.path(file.path, in: dir)
+                return file
+            }
             // `build.dockerfile` needs no anchoring of its own: it is resolved against
             // the build context, which is absolute once this runs.
             guard var build = service.build, !build.context.hasPrefix("/"),
@@ -303,6 +315,56 @@ public struct ComposeFile: Sendable {
         return dir.appendingPathComponent(source).standardized.path + ":" + String(parts[1])
     }
 
+    private static func path(_ path: String, in dir: URL) -> String {
+        (path.hasPrefix("/") ? URL(fileURLWithPath: path) : dir.appendingPathComponent(path)).standardized.path
+    }
+
+    /// Read every service's `env_file` into its environment, which wins over the files; a later
+    /// file wins over an earlier one. Paths are relative to `projectDir`. Call after `merge`.
+    /// A file that cannot be read is only noted: `down` and `ps` must work without it.
+    public mutating func resolveEnvFiles(projectDir: URL) throws {
+        for name in services.keys.sorted() {
+            guard var service = services[name], !service.envFiles.isEmpty else { continue }
+            // A value in a file may use what `environment` says.
+            var read = service.environment
+            service.envFileError = nil
+            for file in service.envFiles {
+                let path = Self.path(file.path, in: projectDir)
+                guard FileManager.default.fileExists(atPath: path) else {
+                    if !file.required { continue }
+                    service.envFileError = "service \"\(name)\": env file \(path) not found"
+                    continue
+                }
+                guard let content = try? String(contentsOfFile: path, encoding: .utf8) else {
+                    service.envFileError = "service \"\(name)\": env file \(path) cannot be read"
+                    continue
+                }
+                if file.raw {
+                    for line in content.split(whereSeparator: \.isNewline) {
+                        let pair = line.drop { $0 == " " || $0 == "\t" || $0 == "\u{FEFF}" }
+                            .split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                        if pair.count == 2, !pair[0].hasPrefix("#") { read[String(pair[0])] = String(pair[1]) }
+                    }
+                    continue
+                }
+                var variables = ComposeVariables(fixed: file.variables, fromFiles: read)
+                try variables.read(envFile: content)
+                read = variables.fromFiles
+                unsetVariables.formUnion(variables.unset)
+            }
+            service.environment = read.merging(service.environment) { _, own in own }
+            service.envFiles = []
+            services[name] = service
+        }
+    }
+
+    /// For the commands that make containers or show the file. `names` nil checks every service.
+    public func checkEnvFiles(_ names: [String]? = nil) throws {
+        for name in names ?? services.keys.sorted() {
+            if let error = services[name]?.envFileError { throw MockerError.composeParseError(error) }
+        }
+    }
+
     /// Read an env file; one that does not exist defines nothing.
     private static func loadDotEnv(from path: String, into variables: inout ComposeVariables) throws {
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return }
@@ -315,7 +377,38 @@ public struct ComposeFile: Sendable {
         guard let dict = try loadYAML(yaml) as? [String: Any] else {
             throw MockerError.composeParseError("Invalid YAML structure")
         }
-        return try parse(dict)
+        return try parse(dict, replaced: try replacedKeys(in: yaml))
+    }
+
+    /// The keys of each service tagged `!reset` or `!override`. Yams loads a tagged value as if
+    /// it had no tag, so they are looked up in the node tree.
+    private static func replacedKeys(in yaml: String) throws -> [String: (reset: Set<String>, override: Set<String>)] {
+        guard yaml.contains("!reset") || yaml.contains("!override"), let root = try Yams.compose(yaml: yaml) else {
+            return [:]
+        }
+        var found: [String: (reset: Set<String>, override: Set<String>)] = [:]
+        func visit(_ node: Node, _ path: [String]) throws {
+            let tag = node.tag.description
+            if tag == "!reset" || tag == "!override" {
+                guard path.count == 3, path[0] == "services" else {
+                    throw MockerError.composeParseError(
+                        "\(path.joined(separator: ".")): \(tag) is supported only on a whole key of a service")
+                }
+                if tag == "!reset" {
+                    found[path[1], default: ([], [])].reset.insert(path[2])
+                } else {
+                    found[path[1], default: ([], [])].override.insert(path[2])
+                }
+            }
+            for (key, value) in node.mapping.map(Array.init) ?? [] {
+                try visit(value, path + [key.string ?? ""])
+            }
+            for (index, value) in (node.sequence.map(Array.init) ?? []).enumerated() {
+                try visit(value, path + ["\(index)"])
+            }
+        }
+        try visit(root, [])
+        return found
     }
 
     /// YAML 1.1 reads `53:53` as a number of base 60 (3233). Docker keeps the text.
@@ -326,8 +419,19 @@ public struct ComposeFile: Sendable {
         return try Yams.load(yaml: yaml, resolver)
     }
 
-    private static func parse(_ dict: [String: Any]) throws -> ComposeFile {
-        let services = try parseServices(dict["services"] as? [String: Any] ?? [:])
+    private static func parse(
+        _ dict: [String: Any], replaced: [String: (reset: Set<String>, override: Set<String>)]
+    ) throws -> ComposeFile {
+        var definitions = dict["services"] as? [String: Any] ?? [:]
+        for (name, keys) in replaced {
+            guard var service = definitions[name] as? [String: Any] else { continue }
+            keys.reset.forEach { service[$0] = nil }
+            definitions[name] = service
+        }
+        var services = try parseServices(definitions)
+        for (name, keys) in replaced {
+            services[name]?.replacedKeys.formUnion(keys.reset.union(keys.override))
+        }
         let networks = parseNetworks(dict["networks"] as? [String: Any] ?? [:])
         let volumes = parseVolumes(dict["volumes"] as? [String: Any] ?? [:])
 
@@ -500,8 +604,7 @@ public struct ComposeFile: Sendable {
     }
 
     /// Merge multiple compose files in order, matching `docker compose -f a -f b`
-    /// overlay semantics: later files override earlier ones. A new service is
-    /// inserted; an existing service is field-merged (see `ComposeService.merged`).
+    /// overlay semantics. A new service is inserted; an existing one is field-merged (see `ComposeService.merged`).
     /// Networks and volumes are unioned with later definitions winning on key
     /// collision. A single-file input is returned unchanged.
     public static func merge(_ files: [ComposeFile]) -> ComposeFile {
@@ -638,6 +741,8 @@ public struct ComposeService: Sendable {
     public var dependsOn: [String]
     /// The entries of `dependsOn` with `required: false`.
     var optionalDependsOn: Set<String> = []
+    /// Dependencies whose `required` this file says, the list form for all: only they change it.
+    var requiredSaid: Set<String> = []
     public var profiles: [String] = []
     public var restart: String?
     public var labels: [String: String]
@@ -645,6 +750,17 @@ public struct ComposeService: Sendable {
     public var workingDir: String?
     /// `platform:` (e.g. `linux/amd64`), forwarded to the pull and the run.
     public var platform: String?
+    public var user: String?
+
+    /// `env_file:` entries that `resolveEnvFiles` has not read yet. Not part of the hash:
+    /// what they hold arrives in `environment`.
+    var envFiles: [ComposeEnvFile] = []
+    /// Why `resolveEnvFiles` could not read one of them.
+    var envFileError: String?
+    /// Keys this file tagged `!reset` or `!override`: the earlier files' values are dropped.
+    var replacedKeys: Set<String> = []
+    /// `build:` named no context, so a merge keeps the earlier one.
+    var buildContextDefaulted = false
 
     // Resource limits — Docker Compose spec (legacy top-level + deploy.resources)
     public var memLimit: String?
@@ -667,7 +783,7 @@ public struct ComposeService: Sendable {
 
     private enum HashCodingKeys: String, CodingKey {
         case name, image, command, entrypoint, environment, ports, volumes, networks
-        case restart, labels, hostname, workingDir, platform
+        case restart, labels, hostname, workingDir, platform, user
         case memLimit, cpus, memReservation, cpusReservation, memSwapLimit
         case shmSize, pidsLimit
         case restartPolicyDelay, restartPolicyMaxAttempts, restartPolicyWindow
@@ -689,7 +805,7 @@ public struct ComposeService: Sendable {
 
     public static func parse(name: String, from dict: [String: Any]) throws -> ComposeService {
         let environment = parseEnvironment(dict["environment"])
-        let ports = (dict["ports"] as? [Any])?.compactMap { "\($0)" } ?? []
+        let ports = try parsePorts(dict["ports"], service: name)
         let volumes = parseVolumes(dict["volumes"])
         // Both spellings are valid: a list of names, or a mapping whose keys are the
         // names and whose values carry per-network options such as `aliases`.
@@ -702,8 +818,8 @@ public struct ComposeService: Sendable {
             networks = []
         }
         let dependsOn = parseDependsOn(dict["depends_on"])
-        let command = parseCommand(dict["command"])
-        let entrypoint = parseCommand(dict["entrypoint"])
+        let command = try parseCommand(dict["command"], at: "services.\(name).command")
+        let entrypoint = try parseCommand(dict["entrypoint"], at: "services.\(name).entrypoint")
         let labels = parseLabels(dict["labels"])
 
         var build: ComposeBuild?
@@ -775,9 +891,18 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: restartPolicyMaxAttempts,
             restartPolicyWindow: restartPolicyWindow
         )
+        let dependencies = dict["depends_on"] as? [String: Any]
+        service.requiredSaid = Set(service.dependsOn.filter {
+            dependencies == nil || (dependencies?[$0] as? [String: Any])?["required"] != nil
+        })
         service.optionalDependsOn = Set((dict["depends_on"] as? [String: Any] ?? [:])
             .filter { ComposeFile.bool(($0.value as? [String: Any])?["required"]) == false }.keys)
         service.profiles = (dict["profiles"] as? [Any] ?? []).map { "\($0)" }
+        service.user = parseStringValue(dict["user"])
+        // Written at all, also empty or null, they take the place of an earlier file's.
+        service.replacedKeys = Set(["command", "entrypoint"].filter { dict[$0] != nil })
+        service.envFiles = try parseEnvFiles(dict["env_file"], service: name)
+        service.buildContextDefaulted = (dict["build"] as? [String: Any]).map { ComposeFile.text($0["context"]) == nil } ?? false
         service.volumeErrors = volumes.errors
         service.volumeWarnings = volumes.warnings
         return service
@@ -788,48 +913,123 @@ public struct ComposeService: Sendable {
         image ?? "\(projectName)-\(name):latest"
     }
 
-    /// Overlay `other` onto `self` (other wins) for `docker compose` multi-file
-    /// merge. Scalars take the later value when present; `environment` and
-    /// `labels` are field-merged (later wins on key collision); list-valued
-    /// fields are replaced by the later file unless it is empty.
+    /// Overlay `other` onto `self` the way `docker compose -f a -f b` does (compose-go
+    /// `override/merge.go` and `uncity.go`). Single values take the later one, `command` and
+    /// `entrypoint` are replaced whole, maps merge by key, `volumes` by container path, `ports`
+    /// by what they publish, and the other lists are joined.
     func merged(with other: ComposeService) -> ComposeService {
-        var result = ComposeService(
-            name: name,
-            image: other.image ?? image,
-            build: other.build ?? build,
-            command: other.command.isEmpty ? command : other.command,
-            entrypoint: other.entrypoint.isEmpty ? entrypoint : other.entrypoint,
-            environment: environment.merging(other.environment) { _, new in new },
-            ports: other.ports.isEmpty ? ports : other.ports,
-            volumes: other.volumes.isEmpty ? volumes : other.volumes,
-            networks: other.networks.isEmpty ? networks : other.networks,
-            dependsOn: other.dependsOn.isEmpty ? dependsOn : other.dependsOn,
-            restart: other.restart ?? restart,
-            labels: labels.merging(other.labels) { _, new in new },
-            hostname: other.hostname ?? hostname,
-            workingDir: other.workingDir ?? workingDir,
-            platform: other.platform ?? platform,
-            memLimit: other.memLimit ?? memLimit,
-            cpus: other.cpus ?? cpus,
-            memReservation: other.memReservation ?? memReservation,
-            cpusReservation: other.cpusReservation ?? cpusReservation,
-            memSwapLimit: other.memSwapLimit ?? memSwapLimit,
-            shmSize: other.shmSize ?? shmSize,
-            pidsLimit: other.pidsLimit ?? pidsLimit,
-            restartPolicyDelay: other.restartPolicyDelay ?? restartPolicyDelay,
-            restartPolicyMaxAttempts: other.restartPolicyMaxAttempts ?? restartPolicyMaxAttempts,
-            restartPolicyWindow: other.restartPolicyWindow ?? restartPolicyWindow
-        )
-        result.optionalDependsOn = other.dependsOn.isEmpty ? optionalDependsOn : other.optionalDependsOn
-        result.profiles = profiles + other.profiles.filter { !profiles.contains($0) }
-        if other.volumes.isEmpty {
-            result.volumeErrors = volumeErrors + other.volumeErrors
-            result.volumeWarnings = volumeWarnings + other.volumeWarnings
-        } else {
-            result.volumeErrors = other.volumeErrors
-            result.volumeWarnings = other.volumeWarnings
+        var result = self
+        result.drop(other.replacedKeys)
+        result.replacedKeys.formUnion(other.replacedKeys)
+        result.image = other.image ?? result.image
+        if var build = other.build {
+            if let base = result.build {
+                if other.buildContextDefaulted { build.context = base.context }
+                build.dockerfile = build.dockerfile ?? base.dockerfile
+                build.target = build.target ?? base.target
+                build.args = base.args.merging(build.args) { _, new in new }
+                result.buildContextDefaulted = result.buildContextDefaulted && other.buildContextDefaulted
+            } else {
+                result.buildContextDefaulted = other.buildContextDefaulted
+            }
+            result.build = build
+        }
+        if !other.command.isEmpty { result.command = other.command }
+        if !other.entrypoint.isEmpty { result.entrypoint = other.entrypoint }
+        result.environment.merge(other.environment) { _, new in new }
+        result.labels.merge(other.labels) { _, new in new }
+        result.envFiles = Self.union(result.envFiles, other.envFiles, by: \.path)
+        result.ports = Self.union(result.ports, other.ports, by: Self.portKey)
+        result.volumes = Self.union(result.volumes, other.volumes, by: Self.volumeTarget)
+        result.networks = Self.union(result.networks, other.networks, by: { $0 })
+        result.dependsOn = Self.union(result.dependsOn, other.dependsOn, by: { $0 })
+        result.restart = other.restart ?? result.restart
+        result.hostname = other.hostname ?? result.hostname
+        result.workingDir = other.workingDir ?? result.workingDir
+        result.platform = other.platform ?? result.platform
+        result.user = other.user ?? result.user
+        result.memLimit = other.memLimit ?? result.memLimit
+        result.cpus = other.cpus ?? result.cpus
+        result.memReservation = other.memReservation ?? result.memReservation
+        result.cpusReservation = other.cpusReservation ?? result.cpusReservation
+        result.memSwapLimit = other.memSwapLimit ?? result.memSwapLimit
+        result.shmSize = other.shmSize ?? result.shmSize
+        result.pidsLimit = other.pidsLimit ?? result.pidsLimit
+        result.restartPolicyDelay = other.restartPolicyDelay ?? result.restartPolicyDelay
+        result.restartPolicyMaxAttempts = other.restartPolicyMaxAttempts ?? result.restartPolicyMaxAttempts
+        result.restartPolicyWindow = other.restartPolicyWindow ?? result.restartPolicyWindow
+        // A later entry for a dependency also says whether it is required.
+        result.optionalDependsOn = optionalDependsOn.subtracting(other.requiredSaid).union(other.optionalDependsOn)
+        result.requiredSaid.formUnion(other.requiredSaid)
+        result.profiles = Self.union(result.profiles, other.profiles, by: { $0 })
+        // What was wrong with a mount the later file defines anew no longer matters.
+        let redefined = Set(other.volumes.map(Self.volumeTarget).flatMap { [$0, ":\($0)"] })
+        func stands(_ message: String) -> Bool {
+            !message.split(separator: " ").contains { redefined.contains(String($0)) }
+        }
+        result.volumeErrors = result.volumeErrors.filter(stands) + other.volumeErrors
+        result.volumeWarnings = result.volumeWarnings.filter(stands) + other.volumeWarnings
+        return result
+    }
+
+    /// Forget what a later file tagged `!reset` or `!override`.
+    private mutating func drop(_ keys: Set<String>) {
+        for key in keys {
+            switch key {
+            case "image": image = nil
+            case "build": build = nil
+            case "command": command = []
+            case "entrypoint": entrypoint = []
+            case "environment": environment = [:]
+            case "env_file": envFiles = []
+            case "labels": labels = [:]
+            case "ports": ports = []
+            case "volumes": (volumes, volumeErrors, volumeWarnings) = ([], [], [])
+            case "networks": networks = []
+            case "depends_on": (dependsOn, optionalDependsOn, requiredSaid) = ([], [], [])
+            case "profiles": profiles = []
+            case "restart": restart = nil
+            case "hostname": hostname = nil
+            case "working_dir": workingDir = nil
+            case "platform": platform = nil
+            case "user": user = nil
+            case "mem_limit": memLimit = nil
+            case "cpus": cpus = nil
+            case "mem_reservation": memReservation = nil
+            case "memswap_limit": memSwapLimit = nil
+            case "shm_size": shmSize = nil
+            case "pids_limit": pidsLimit = nil
+            case "deploy":
+                (memLimit, cpus, memReservation, cpusReservation, pidsLimit) = (nil, nil, nil, nil, nil)
+                (restartPolicyDelay, restartPolicyMaxAttempts, restartPolicyWindow) = (nil, nil, nil)
+            default: break
+            }
+        }
+    }
+
+    /// Both lists, one entry per key: the later entry takes the place of the earlier one.
+    private static func union<Element>(
+        _ base: [Element], _ other: [Element], by key: (Element) -> String
+    ) -> [Element] {
+        var result: [Element] = [], places: [String: Int] = [:]
+        for entry in base + other {
+            if let place = places[key(entry)] {
+                result[place] = entry
+            } else {
+                places[key(entry)] = result.count
+                result.append(entry)
+            }
         }
         return result
+    }
+
+    private static func portKey(_ spec: String) -> String {
+        guard let port = try? PortMapping.parse(spec) else { return spec }
+        return "\(port.hostAddress):\(port.containerPort)/\(port.portProtocol.rawValue)"
+    }
+
+    private static func volumeTarget(_ spec: String) -> String {
+        (try? VolumeMount.parse(spec))?.destination ?? spec
     }
 
     /// Decide how this service's image should be obtained, per the Compose spec.
@@ -974,12 +1174,81 @@ public struct ComposeService: Sendable {
         return []
     }
 
-    private static func parseCommand(_ value: Any?) -> [String] {
+    private static func parseCommand(_ value: Any?, at path: String) throws -> [String] {
         if let str = value as? String {
-            return str.split(separator: " ").map(String.init)
+            guard let words = shellWords(str) else {
+                throw MockerError.composeParseError("\(path): a quote or a backslash is never closed")
+            }
+            return words
         }
         // `[sleep, 3600]` holds a number: casting to [String] dropped the whole command.
         return (value as? [Any])?.map { "\($0)" } ?? []
+    }
+
+    /// Split a string `command` into words as Docker does (mattn/go-shellwords, without
+    /// expansion). `nil` when a quote or an escape is left open.
+    // ponytail: `;`, `&` and `|` stay part of a word, Docker cuts the command off there.
+    static func shellWords(_ text: String) -> [String]? {
+        var words: [String] = [], word = String.UnicodeScalarView()
+        var started = false, escaped = false
+        var quote: Unicode.Scalar?
+        for scalar in text.unicodeScalars {
+            if escaped {
+                escaped = false
+                if scalar == "\n" { continue }
+                word.append(scalar == "n" ? "\n" : scalar == "t" ? "\t" : scalar)
+                started = true
+            } else if scalar == "\\", quote != "'" {
+                escaped = true
+            } else if let open = quote {
+                if scalar == open { quote = nil } else { word.append(scalar) }
+            } else if scalar == "\"" || scalar == "'" {
+                quote = scalar
+                started = true
+            } else if scalar == " " || scalar == "\t" || scalar == "\n" || scalar == "\r" {
+                if started { words.append(String(word)) }
+                word = String.UnicodeScalarView()
+                started = false
+            } else {
+                word.append(scalar)
+                started = true
+            }
+        }
+        guard quote == nil, !escaped else { return nil }
+        if started { words.append(String(word)) }
+        return words
+    }
+
+    /// Read `ports:`; the long form becomes the short one, `[host_ip:]published:target[/protocol]`.
+    private static func parsePorts(_ value: Any?, service: String) throws -> [String] {
+        try (value as? [Any] ?? []).map { entry in
+            guard let dict = entry as? [String: Any] else { return "\(entry)" }
+            guard let target = parseStringValue(dict["target"]) else {
+                throw MockerError.composeParseError("service \"\(service)\": a port entry has no target")
+            }
+            let hostIp = parseStringValue(dict["host_ip"])
+            // With a host address the short form needs both ports.
+            let published = parseStringValue(dict["published"]) ?? (hostIp == nil ? nil : target)
+            let spec = [hostIp, published, target].compactMap { $0 }.joined(separator: ":")
+            let transport = parseStringValue(dict["protocol"])?.lowercased() ?? "tcp"
+            return transport == "tcp" ? spec : "\(spec)/\(transport)"
+        }
+    }
+
+    /// `env_file:` is a path, or a list of paths and `{path, required}` mappings.
+    private static func parseEnvFiles(_ value: Any?, service: String) throws -> [ComposeEnvFile] {
+        guard let value, !(value is NSNull) else { return [] }
+        return try (value as? [Any] ?? [value]).map { entry in
+            let dict = entry as? [String: Any]
+            guard let path = ComposeFile.text(dict == nil ? entry : dict?["path"]) else {
+                throw MockerError.composeParseError("service \"\(service)\": an env_file entry has no path")
+            }
+            let format = ComposeFile.text(dict?["format"]) ?? ""
+            guard format.isEmpty || format == "raw" else {
+                throw MockerError.composeParseError("service \"\(service)\": env_file format \(format) is unsupported")
+            }
+            return ComposeEnvFile(path: path, required: ComposeFile.bool(dict?["required"]) ?? true, raw: format == "raw")
+        }
     }
 
     /// Read `labels:`, a map or a list of `key=value`. A label without a value is empty.
@@ -1079,6 +1348,7 @@ extension ComposeService: Encodable {
         try c.encodeIfPresent(hostname, forKey: .hostname)
         try c.encodeIfPresent(workingDir, forKey: .workingDir)
         try c.encodeIfPresent(platform, forKey: .platform)
+        try c.encodeIfPresent(user, forKey: .user)
         try c.encodeIfPresent(memLimit, forKey: .memLimit)
         try c.encodeIfPresent(cpus, forKey: .cpus)
         try c.encodeIfPresent(memReservation, forKey: .memReservation)
@@ -1090,6 +1360,16 @@ extension ComposeService: Encodable {
         try c.encodeIfPresent(restartPolicyMaxAttempts, forKey: .restartPolicyMaxAttempts)
         try c.encodeIfPresent(restartPolicyWindow, forKey: .restartPolicyWindow)
     }
+}
+
+/// One `env_file:` entry of a service.
+struct ComposeEnvFile: Sendable {
+    var path: String
+    var required: Bool
+    /// `format: raw`: a value is taken as it is written.
+    var raw = false
+    /// What `${VAR}` in the file is filled from first: the shell and the project's `.env`.
+    var variables: [String: String] = [:]
 }
 
 /// Build configuration for a compose service.

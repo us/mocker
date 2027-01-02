@@ -122,11 +122,14 @@ struct ComposeOptions: ParsableArguments {
             }
         }
 
-        for name in composeFile.unsetVariables.sorted() {
+        let active = ComposeFile.activeProfiles(explicit: profiles, projectDir: projectDir)
+        var selected = try composeFile.selecting(profiles: active, targets: targets)
+        // As in docker compose, the env_file of a service that is not used is not read.
+        try selected.resolveEnvFiles(projectDir: projectDir)
+        for name in selected.unsetVariables.sorted() {
             FileHandle.standardError.write(Data("WARNING: the variable \(name) is not set, an empty text is used\n".utf8))
         }
-        let active = ComposeFile.activeProfiles(explicit: profiles, projectDir: projectDir)
-        return (try composeFile.selecting(profiles: active, targets: targets), project, projectDir)
+        return (selected, project, projectDir)
     }
 }
 
@@ -1204,6 +1207,8 @@ struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
             buildOutput: .standardError
         )
 
+        // Before the dependencies are started.
+        try composeFile.checkEnvFiles([service])
         let oneOff = overriding(svc, environment: ProcessInfo.processInfo.environment)
         try await orchestrator.checkVolumesFree(oneOff, composeFile: composeFile, volumes: volume)
 
@@ -1540,6 +1545,7 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
 
         // What `up` refuses must not pass here: scripts use `config -q` as the check before it.
         if !noConsistency { try composeFile.validateNetworkReferences() }
+        try composeFile.checkEnvFiles()
         // Always: a volume that cannot be honoured would be missing in the output.
         try composeFile.validateVolumes()
         for warning in composeFile.volumeWarnings {
@@ -1674,6 +1680,7 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
             scalar("hostname", svc.hostname)
             scalar("working_dir", svc.workingDir)
             scalar("platform", svc.platform)
+            scalar("user", svc.user)
             scalar("memswap_limit", svc.memSwapLimit)
             scalar("shm_size", svc.shmSize)
             let hasLimits = svc.memLimit != nil || svc.cpus != nil || svc.pidsLimit != nil
