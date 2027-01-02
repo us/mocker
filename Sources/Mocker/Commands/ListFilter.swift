@@ -29,9 +29,11 @@ struct ListFilter {
         Dictionary(grouping: try parse(raw, supported: supported), by: \.key).mapValues { $0.map(\.value) }
     }
 
-    /// A name filter is a regular expression in Docker, and may start with the `/` it puts before names.
+    /// A name filter is a regular expression in Docker, and may start with the `/` it puts before
+    /// names. Any other is never tried on that form: `^[^p]` would then match every name.
     static func name(_ name: String, matches value: String) -> Bool {
-        name == value || [name, "/" + name].contains { $0.range(of: value, options: .regularExpression) != nil }
+        let shown = value.hasPrefix("/") || value.hasPrefix("^/") ? "/" + name : name
+        return name == value || shown.range(of: value, options: .regularExpression) != nil
     }
 
     /// `key` or `key=value`.
