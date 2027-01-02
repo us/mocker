@@ -236,6 +236,19 @@ struct ComposeConfigTests {
         #expect(reparsed.services["app"]?.environment["URL"] == "http://example.com:8080")
     }
 
+    @Test("relative paths become absolute, other sources stay")
+    func composeConfigAnchorsPaths() throws {
+        var compose = try ComposeFile.parse("""
+        services:
+          a: {build: ./app, volumes: ["./data:/data", "named:/x"]}
+          b: {build: "https://example.com/x.git"}
+        """)
+        compose.anchorRelativePaths(to: URL(fileURLWithPath: "/srv/p"))
+        #expect(compose.services["a"]?.build?.context == "/srv/p/app")
+        #expect(compose.services["a"]?.volumes == ["/srv/p/data:/data", "named:/x"])
+        #expect(compose.services["b"]?.build?.context == "https://example.com/x.git")
+    }
+
     @Test("config output gives the same services, networks and volumes again")
     func composeConfigKeepsEverything() throws {
         let dir = FileManager.default.temporaryDirectory
@@ -243,6 +256,8 @@ struct ComposeConfigTests {
         services:
           db:
             image: postgres:17
+            build: {context: ., args: {PY: "3.10", DEBUG: "yes"}}
+            environment: {EMPTY: "", VERSION: "3.10"}
             command: ["sleep", 3600, "a: b # c", "yes"]
             entrypoint: ["/bin/sh", "-c"]
             volumes: ["data:/var/lib/postgresql/data", "./conf:/etc/conf:ro"]
@@ -269,15 +284,18 @@ struct ComposeConfigTests {
         """, projectDir: dir)
         try compose.validateVolumes()
 
-        let output = ComposeConfig.renderConfig(composeFile: compose, projectName: "proj")
+        let output = ComposeConfig.renderConfig(composeFile: compose, projectName: "2024")
         let again = try ComposeFile.load(content: output, projectDir: dir)
 
+        #expect(again.name == "2024")
+        #expect(again.services["db"]?.environment["EMPTY"] == "")
         try again.validateVolumes()
         try again.validateNetworkReferences()
         for name in ["db", "web"] {
             let (before, after) = (try #require(compose.services[name]), try #require(again.services[name]))
             #expect(ComposeService.hash(of: after) == ComposeService.hash(of: before), "\(output)")
             #expect(after.dependsOn == before.dependsOn)
+            #expect(after.build == before.build)
         }
         #expect(again.networks["shared"]?.external == true)
         #expect(again.networks["shared"]?.customName == "company")
