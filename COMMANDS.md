@@ -547,7 +547,7 @@ mocker images [OPTIONS]
 
 ### `mocker pull`
 
-Download an image from a registry.
+Download an image from a registry. The registry is asked also when the image is here already, so a name that only this machine has fails, as in Docker.
 
 ```
 mocker pull [OPTIONS] IMAGE
@@ -1128,7 +1128,7 @@ mocker compose build [OPTIONS] [SERVICE...]
 
 ### `mocker compose pull`
 
-Pull service images.
+Pull service images. A service that also has `build:` does not keep the others from being pulled; if its image is not in the registry, the command fails at the end.
 
 ```
 mocker compose pull [OPTIONS] [SERVICE...]

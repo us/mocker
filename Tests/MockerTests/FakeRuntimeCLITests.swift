@@ -447,6 +447,37 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("pull asks the registry for a name this machine has, up does not")
+    func pullAsksTheRegistry() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: \"127.0.0.1:1/none\"}\n")
+            try m.image("aaaaaaaaaaaa", name: "127.0.0.1:1/none:latest")
+            let pull = try m.mocker("pull", "127.0.0.1:1/none")
+            #expect(pull.code != 0)
+            #expect(!pull.out.contains("up to date"), "\(pull.out)")
+            #expect(try m.mocker("compose", "pull").code != 0)
+            #expect(try m.mocker("compose", "pull", "--policy", "missing").code == 0)
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+            #expect(try m.running == ["shop-web-1"])
+        }
+    }
+
+    @Test("compose pull goes on after an image that is built here, and then fails")
+    func composePullBuilt() async throws {
+        try await machine { m in
+            try m.compose("""
+                services:
+                  app: {build: ., image: "127.0.0.1:1/app"}
+                  web: {build: ., image: "127.0.0.1:1/web"}
+                """)
+            let pull = try m.mocker("compose", "pull")
+            #expect(pull.code != 0)
+            #expect(pull.err.contains("compose build app") && pull.err.contains("compose build web"), "\(pull.err)")
+            #expect(try m.mocker("compose", "pull", "--ignore-buildable").code == 0)
+        }
+    }
+
     @Test("compose up replaces a container whose image changed, and only that one")
     func composeNewImage() async throws {
         try await machine { m in
