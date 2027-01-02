@@ -913,10 +913,7 @@ public actor ComposeOrchestrator {
             restartPolicy: service.restart.flatMap { RestartPolicy(rawValue: $0) } ?? .no,
             entrypoint: exec.entrypoint,
             platform: service.platform,
-            // `restartPolicy` and `shmSize` (like the soft mem/cpu reservations) are stored on the
-            // config for Docker surface parity, mirroring `run`/`create`. Apple's `container` CLI
-            // currently exposes no `--restart`/`--shm-size` flags, so these are NOT enforced by the
-            // runtime today — only `memory` (-m) and `cpus` (-c) are actually emitted.
+            // The runtime has no restart policy and no soft limits; those are not enforced.
             shmSize: service.shmSize,
             memory: service.memLimit,
             cpus: service.cpus

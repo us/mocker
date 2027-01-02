@@ -256,6 +256,21 @@ struct ContainerEngineTests {
         }
     }
 
+    @Test("Security and resource options reach the runtime")
+    func securityArguments() {
+        let config = ContainerConfig(
+            image: "alpine", capAdd: ["NET_ADMIN"], capDrop: ["ALL", "MKNOD"], readOnly: true,
+            shmSize: "64m", useInit: true, ulimits: ["nofile=1024:2048"])
+
+        let args = ContainerEngine.buildRunArguments(name: "a", config: config).joined(separator: " ")
+        #expect(args.contains(
+            "--read-only --init --cap-add NET_ADMIN --cap-drop ALL --cap-drop MKNOD "
+                + "--ulimit nofile=1024:2048 --shm-size 64M"))
+
+        let unreadable = ContainerConfig(image: "alpine", shmSize: "much")
+        #expect(ContainerEngine.buildRunArguments(name: "a", config: unreadable).contains("much"))
+    }
+
     @Test("Run arguments omit -m when memory is unset")
     func testRunArgumentsOmitMemoryWhenUnset() {
         let config = ContainerConfig(image: "alpine")

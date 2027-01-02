@@ -178,6 +178,22 @@ public actor ContainerEngine {
             args += ["--tmpfs", t]
         }
 
+        if containerConfig.readOnly { args.append("--read-only") }
+        if containerConfig.useInit { args.append("--init") }
+        for capability in containerConfig.capAdd {
+            args += ["--cap-add", capability]
+        }
+        for capability in containerConfig.capDrop {
+            args += ["--cap-drop", capability]
+        }
+        for limit in containerConfig.ulimits {
+            args += ["--ulimit", limit]
+        }
+        if let size = containerConfig.shmSize {
+            // An unreadable size goes through as it is, so that the runtime refuses it.
+            args += ["--shm-size", Self.sanitizeMemory(size) ?? size]
+        }
+
         if containerConfig.rm { args.append("--rm") }
 
         for dnsSearch in containerConfig.dnsSearch {

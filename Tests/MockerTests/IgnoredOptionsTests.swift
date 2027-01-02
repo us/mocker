@@ -6,7 +6,7 @@ struct IgnoredOptionsTests {
     @Test("run names what would otherwise be believed")
     func run() throws {
         let given = [
-            "--sysctl", "a=1", "--ulimit", "nofile=1",
+            "--sysctl", "a=1", "--privileged",
             "--no-healthcheck", "--log-opt", "max-size=1m", "--pids-limit", "5", "--restart", "always",
             "--hostname", "db", "--pull", "always",
         ]
@@ -18,7 +18,9 @@ struct IgnoredOptionsTests {
     func runWorking() throws {
         #expect(try Run.parse([
             "-d", "--rm", "--name", "db", "--hostname", "db", "-e", "A=1", "-v", "/a:/b", "-p", "80:80",
-            "-m", "1g", "--cpus", "2", "--pull", "missing", "--restart", "no", "alpine",
+            "-m", "1g", "--cpus", "2", "--pull", "missing", "--restart", "no", "--read-only", "--init",
+            "--cap-add", "NET_ADMIN", "--cap-drop", "ALL", "--ulimit", "nofile=1", "--shm-size", "64m",
+            "alpine",
         ]).ignoredOptions.isEmpty)
     }
 
