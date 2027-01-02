@@ -474,8 +474,11 @@ public actor ComposeOrchestrator {
         container.labels["com.mocker.compose.project"] == projectName
     }
 
-    /// Restart a specific service or all services.
-    public func restart(composeFile: ComposeFile, service: String? = nil) async throws -> [ComposeEvent] {
+    /// Restart a specific service or all services. One that does not start is an error at the end:
+    /// the others were stopped for this too, and have to come back.
+    public func restart(
+        composeFile: ComposeFile, service: String? = nil, timeout: Int? = nil
+    ) async throws -> [ComposeEvent] {
         // What is restarted is removed and created again, so the same checks as in `up` hold.
         var recreated = composeFile
         if let service { recreated.services = recreated.services.filter { $0.key == service } }
@@ -502,14 +505,20 @@ public actor ComposeOrchestrator {
         }
 
         // Stop and remove targets
-        events += try await stopAndRemove(targets, composeFile: composeFile)
+        events += try await stopAndRemove(targets, composeFile: composeFile, timeout: timeout)
 
         // Recreate services
+        var failures: [String] = []
         for (serviceName, config) in configs {
-            _ = try await engine.run(config)
-            events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
+            do {
+                _ = try await engine.run(config)
+                events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
+            } catch {
+                failures.append("service \"\(serviceName)\": \(error.localizedDescription)")
+            }
         }
         await injectServiceHostnames()
+        guard failures.isEmpty else { throw MockerError.operationFailed(failures.joined(separator: "\n")) }
 
         return events
     }

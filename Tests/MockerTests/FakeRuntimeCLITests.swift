@@ -47,7 +47,9 @@ struct FakeRuntimeCLITests {
                   stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
                   images) echo 'NAME TAG DIGEST'; [ -e ../image ] && echo "shop-web latest $(cat ../image)" ;;
                   build) [ ! -e ../broken-build ] ;;
-                  run) touch "./$3"; echo "$3" ;;
+                  run)
+                    [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
+                    touch "./$3"; echo "$3" ;;
                   *) exit 1 ;;
                 esac
                 """.write(to: root.appendingPathComponent("container"), atomically: true, encoding: .utf8)
@@ -89,6 +91,10 @@ struct FakeRuntimeCLITests {
         func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
 
         func breakStart() throws { try Data().write(to: root.appendingPathComponent("broken-start")) }
+
+        func breakRun(_ name: String) throws {
+            try name.write(to: root.appendingPathComponent("broken-run"), atomically: true, encoding: .utf8)
+        }
 
         /// The runtime refuses to stop or delete.
         func jam() throws { try Data().write(to: root.appendingPathComponent("stuck")) }
@@ -190,6 +196,22 @@ struct FakeRuntimeCLITests {
             #expect(try await m.recorded() == ["shop-web-1", "shop-db-1"])
             #expect(try m.calls.filter { $0.hasPrefix("stop") || $0.hasPrefix("delete") }
                 == ["stop shop-web-1", "delete shop-web-1"])
+        }
+    }
+
+    @Test("compose restart brings the other services back when one does not start")
+    func composeRestartFailure() async throws {
+        try await machine { m in
+            try m.compose("services:\n  api: {build: .}\n  web: {build: .}\n")
+            try m.dockerfile()
+            try await m.add("shop-api-1", service: "api")
+            try await m.add("shop-web-1", service: "web")
+            try m.breakRun("shop-api-1")
+            let failed = try m.mocker("compose", "restart", "-t", "3")
+            #expect(failed.code != 0)
+            #expect(failed.err.contains("api") && failed.err.contains("no such kernel"), "\(failed.err)")
+            #expect(try m.running == ["shop-web-1"])
+            #expect(try m.calls.contains { $0.hasPrefix("stop -t 3 ") })
         }
     }
 
