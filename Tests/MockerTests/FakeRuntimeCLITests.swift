@@ -262,4 +262,19 @@ struct FakeRuntimeCLITests {
                 == "{\"Driver\":\"local\",\"Name\":\"cache\"}\n")
         }
     }
+
+    @Test("container prune removes the stopped containers only, and none with a filter it cannot apply")
+    func containerPrune() async throws {
+        try await machine { m in
+            try await m.add("old", running: false)
+            try await m.add("web")
+            #expect(try m.mocker("container", "prune", "-f", "--filter", "until=24h").code != 0)
+            #expect(try await m.recorded() == ["old", "web"])
+            let pruned = try m.mocker("container", "prune", "-f")
+            #expect(pruned.code == 0, "\(pruned.err)")
+            #expect(pruned.out == "Deleted Containers:\nold\n\nTotal reclaimed space: 0B\n")
+            #expect(try await m.recorded() == ["web"])
+            #expect(try m.running == ["web"])
+        }
+    }
 }

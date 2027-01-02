@@ -177,12 +177,7 @@ struct SystemPrune: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        let containers = try await engine.list(all: true)
-        var deletedContainers: [String] = []
-        for container in containers where !container.state.isActive {
-            deletedContainers.append(try await engine.remove(container.id).name)
-        }
-        Self.report("Deleted Containers:", deletedContainers)
+        try await ContainerPrune.prune(engine)
 
         Self.report("Deleted Networks:", try await NetworkManager(config: config).prune())
 
@@ -202,7 +197,7 @@ struct SystemPrune: AsyncParsableCommand {
         print("Total reclaimed space: \(ImagePrune.bytes(images.reclaimed + cache))")
     }
 
-    private static func report(_ title: String, _ names: [String]) {
+    static func report(_ title: String, _ names: [String]) {
         guard !names.isEmpty else { return }
         print(title)
         for name in names { print(name) }
