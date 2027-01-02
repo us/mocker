@@ -325,10 +325,7 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
         if !addHost.isEmpty { ignored.append("--add-host") }
         if gpus != nil { ignored.append("--gpus") }
         if !device.isEmpty { ignored.append("--device") }
-        if !capAdd.isEmpty { ignored.append("--cap-add") }
-        if !capDrop.isEmpty { ignored.append("--cap-drop") }
         if privileged { ignored.append("--privileged") }
-        if readOnly { ignored.append("--read-only") }
         if !securityOpt.isEmpty { ignored.append("--security-opt") }
         if pid != nil { ignored.append("--pid") }
         if ipc != nil { ignored.append("--ipc") }
@@ -346,7 +343,6 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
         if !deviceReadIops.isEmpty { ignored.append("--device-read-iops") }
         if !deviceWriteIops.isEmpty { ignored.append("--device-write-iops") }
         if healthCmd != nil { ignored.append("--health-cmd") }
-        if `init` { ignored.append("--init") }
         // Apple Containerization has no swap concept (each container is a VM with a
         // fixed memory allocation, not a cgroup) — accepting these silently would hide
         // that a swap-based safety net for over-limit spikes never actually exists. See #62.
@@ -356,7 +352,6 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
         if pull != "missing" { ignored.append("--pull") }
         if restart != "no" { ignored.append("--restart") }
         if hostname != nil && hostname != name { ignored.append("--hostname") }
-        if shmSize != nil { ignored.append("--shm-size") }
         if stopSignal != "SIGTERM" { ignored.append("--stop-signal") }
         if stopTimeout != nil { ignored.append("--stop-timeout") }
         if !annotation.isEmpty { ignored.append("--annotation") }
@@ -390,7 +385,6 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
         if publishAll { ignored.append("--publish-all") }
         if !storageOpt.isEmpty { ignored.append("--storage-opt") }
         if !sysctl.isEmpty { ignored.append("--sysctl") }
-        if !ulimit.isEmpty { ignored.append("--ulimit") }
         if useApiSocket { ignored.append("--use-api-socket") }
         if uts != nil { ignored.append("--uts") }
         if volumeDriver != nil { ignored.append("--volume-driver") }
@@ -481,7 +475,9 @@ struct Run: AsyncParsableCommand, IgnoresOptions {
             cidfile: cidfile,
             rm: rm,
             dnsSearch: dnsSearch,
-            dnsOption: dnsOption
+            dnsOption: dnsOption,
+            useInit: `init`,
+            ulimits: ulimit
         )
 
         if !detach {

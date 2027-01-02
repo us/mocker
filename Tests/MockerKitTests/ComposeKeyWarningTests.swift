@@ -30,6 +30,7 @@ struct ComposeKeyWarningTests {
                   - {type: volume, source: data, target: /more, read_only: true, volume: {nocopy: true}}
                   - {type: bind, source: ./src, target: /src, consistency: cached, bind: {create_host_path: true}}
                 mem_limit: 1g
+                shm_size: 64m
                 cpus: 2
                 deploy: {replicas: 1, mode: replicated, resources: {limits: {memory: 1g, cpus: "2"}}}
                 restart: "no"

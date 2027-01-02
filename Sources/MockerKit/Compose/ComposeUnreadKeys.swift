@@ -20,7 +20,7 @@ public struct ComposeUnreadKeys: Sendable {
         "volumes.consistency", "volumes.volume.nocopy",
         // Refused with an error of its own.
         "volumes.volume.subpath",
-        "mem_limit", "cpus", "deploy.resources.limits.memory", "deploy.resources.limits.cpus",
+        "mem_limit", "shm_size", "cpus", "deploy.resources.limits.memory", "deploy.resources.limits.cpus",
         // Publishes nothing, in Docker too.
         "expose",
     ]

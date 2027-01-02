@@ -968,6 +968,8 @@ struct FakeRuntimeCLITests {
                 "-l", "k=v", "--cidfile", m.folder.appendingPathComponent("cid").path, "-i", "-t",
                 "--cpus", "1", "-m", "512m", "--tmpfs", "/t", "--rm", "--platform", "linux/arm64",
                 "--virtualization", "--network", "net", "--kernel", "/kernel", "--add-host", "a:10.0.0.9",
+                "--read-only", "--init", "--cap-add", "NET_ADMIN", "--cap-drop", "ALL",
+                "--ulimit", "nofile=1024:2048", "--shm-size", "64m",
             ]
             try m.mocker(["run", "-d", "--name", "detached"] + run + ["alpine"])
             try m.interrupt()

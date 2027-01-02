@@ -38,6 +38,8 @@ public struct ContainerConfig: Codable, Sendable {
     public var rm: Bool
     public var dnsSearch: [String]
     public var dnsOption: [String]
+    public var useInit: Bool
+    public var ulimits: [String]
 
     public init(
         name: String? = nil,
@@ -74,7 +76,9 @@ public struct ContainerConfig: Codable, Sendable {
         cidfile: String? = nil,
         rm: Bool = false,
         dnsSearch: [String] = [],
-        dnsOption: [String] = []
+        dnsOption: [String] = [],
+        useInit: Bool = false,
+        ulimits: [String] = []
     ) {
         self.name = name
         self.image = image
@@ -111,6 +115,8 @@ public struct ContainerConfig: Codable, Sendable {
         self.rm = rm
         self.dnsSearch = dnsSearch
         self.dnsOption = dnsOption
+        self.useInit = useInit
+        self.ulimits = ulimits
     }
 }
 
