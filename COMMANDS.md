@@ -994,6 +994,7 @@ All compose subcommands support these shared flags, before or after the subcomma
 | `--file` | `-f` | Compose file path |
 | `--project-name` | `-p` | Project name |
 | `--project-directory` | | Working directory for relative paths and `.env` |
+| `--profile` | | Enable a profile (repeatable, `*` for all); replaces `COMPOSE_PROFILES` |
 | `--dry-run` | | Print the actions that would be taken and change nothing |
 
 The project name is resolved as `-p` → `COMPOSE_PROJECT_NAME` in the environment →
@@ -1311,7 +1312,7 @@ mocker compose config [OPTIONS]
 | `--resolve-image-digests` | | Pin image tags to digests |
 | `--variables` | | Print the variable names, one per line |
 
-Accepted for compatibility, without effect; mocker names them in a warning: `--environment`, `--format`, `--hash`, `--images`, `--lock-image-digests`, `--models`, `--networks`, `--no-env-resolution`, `--no-interpolate`, `--no-normalize`, `--output`, `--profiles`, `--resolve-image-digests`, `--variables`.
+Accepted for compatibility, without effect; mocker names them in a warning: `--environment`, `--format`, `--hash`, `--images`, `--lock-image-digests`, `--models`, `--networks`, `--no-env-resolution`, `--no-interpolate`, `--no-normalize`, `--output`, `--resolve-image-digests`, `--variables`.
 
 ### `mocker compose create`
 

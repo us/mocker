@@ -5,6 +5,8 @@ import CryptoKit
 /// Represents a parsed docker-compose.yml file.
 public struct ComposeFile: Sendable {
     public var services: [String: ComposeService]
+    /// Services of inactive profiles. Their containers are left alone.
+    public internal(set) var disabledServices: [String: ComposeService] = [:]
     public var networks: [String: ComposeNetwork]
     public var volumes: [String: ComposeVolume]
     /// Top-level `name:` key — one of the project-name sources (see `resolveProjectName`).
@@ -435,6 +437,7 @@ public struct ComposeFile: Sendable {
         let filteredServices = services.filter { included.contains($0.key) }
         var filtered = ComposeFile(services: filteredServices, networks: networks, volumes: volumes, name: self.name)
         filtered.projectSharedVolumes = sharedVolumeKeys
+        filtered.disabledServices = disabledServices
         filtered.unreadKeys = unreadKeys
         return filtered
     }
@@ -491,7 +494,7 @@ public struct ComposeFile: Sendable {
     /// Only literal, user-typed names are checked — transitive dependencies are resolved
     /// afterwards by `filtering(services:)`.
     public func validateServiceNames(_ requested: [String]) throws {
-        for name in requested where services[name] == nil {
+        for name in requested where services[name] == nil && disabledServices[name] == nil {
             throw MockerError.operationFailed("no such service: \(name)")
         }
     }
@@ -516,6 +519,73 @@ public struct ComposeFile: Sendable {
             result.name = overlay.name ?? result.name
             result.unsetVariables.formUnion(overlay.unsetVariables)
             result.unreadKeys.formUnion(overlay.unreadKeys)
+        }
+        return result
+    }
+
+    /// `--profile`, else `COMPOSE_PROFILES` of the shell, else of `projectDir/.env`, as in Docker.
+    public static func activeProfiles(
+        explicit: [String],
+        projectDir: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Set<String> {
+        if !explicit.isEmpty { return Set(explicit) }
+        var known = ComposeVariables(fixed: environment)
+        try? loadDotEnv(from: projectDir.appendingPathComponent(".env").path, into: &known)
+        let list = environment["COMPOSE_PROFILES"] ?? known.fromFiles["COMPOSE_PROFILES"] ?? ""
+        return Set(list.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+    }
+
+    /// The project as the active profiles leave it. `targets`, the services named on the command
+    /// line, bring their own profiles with them, but not those of what they depend on.
+    public func selecting(profiles: Set<String>, targets: [String] = []) throws -> ComposeFile {
+        func isEnabled(_ service: ComposeService, _ active: Set<String>) -> Bool {
+            service.profiles.isEmpty || active.contains("*") || !active.isDisjoint(with: service.profiles)
+        }
+
+        // Docker checks this before it looks at the command line.
+        for (name, service) in services.sorted(by: { $0.key < $1.key }) where isEnabled(service, profiles) {
+            for dependency in service.dependsOn.sorted() where !service.optionalDependsOn.contains(dependency) {
+                if let other = services[dependency], !isEnabled(other, profiles) {
+                    throw MockerError.composeParseError(
+                        "service \"\(name)\" depends on undefined service \"\(dependency)\": invalid compose project")
+                }
+            }
+        }
+
+        // Only a target that is not enabled yet brings its profiles along.
+        let active = profiles.union(
+            targets.compactMap { services[$0] }.filter { !isEnabled($0, profiles) }.flatMap(\.profiles))
+        var result = self
+        // A volume stays shared when one of its services is disabled today.
+        result.projectSharedVolumes = sharedVolumeKeys
+        result.services = services.filter { isEnabled($0.value, active) }
+        result.disabledServices = services.filter { !isEnabled($0.value, active) }
+
+        // As Docker, leave out what only disabled services use: `down -v` must not delete it.
+        func used(_ services: [String: ComposeService]) -> (volumes: Set<String>, networks: Set<String>) {
+            let all = services.values
+            var networks = Set(all.flatMap(\.networks))
+            if all.contains(where: { $0.networks.isEmpty }) { networks.insert("default") }
+            return (Set(all.flatMap(\.volumes).compactMap { try? VolumeMount.parse($0).source }), networks)
+        }
+        let (on, off) = (used(result.services), used(result.disabledServices))
+        result.volumes = volumes.filter { on.volumes.contains($0.key) || !off.volumes.contains($0.key) }
+        result.networks = networks.filter { on.networks.contains($0.key) || !off.networks.contains($0.key) }
+
+        var needed = targets
+        var seen = Set<String>()
+        while let name = needed.popLast() {
+            guard seen.insert(name).inserted, let service = result.services[name] else { continue }
+            for dependency in service.dependsOn {
+                if result.disabledServices[dependency] != nil && !service.optionalDependsOn.contains(dependency) {
+                    throw MockerError.operationFailed("no such service: \(dependency)")
+                }
+                needed.append(dependency)
+            }
+        }
+        for name in result.services.keys {
+            result.services[name]?.dependsOn.removeAll { result.disabledServices[$0] != nil }
         }
         return result
     }
@@ -566,6 +636,9 @@ public struct ComposeService: Sendable {
     public var volumes: [String]
     public var networks: [String]
     public var dependsOn: [String]
+    /// The entries of `dependsOn` with `required: false`.
+    var optionalDependsOn: Set<String> = []
+    public var profiles: [String] = []
     public var restart: String?
     public var labels: [String: String]
     public var hostname: String?
@@ -702,6 +775,9 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: restartPolicyMaxAttempts,
             restartPolicyWindow: restartPolicyWindow
         )
+        service.optionalDependsOn = Set((dict["depends_on"] as? [String: Any] ?? [:])
+            .filter { ComposeFile.bool(($0.value as? [String: Any])?["required"]) == false }.keys)
+        service.profiles = (dict["profiles"] as? [Any] ?? []).map { "\($0)" }
         service.volumeErrors = volumes.errors
         service.volumeWarnings = volumes.warnings
         return service
@@ -744,6 +820,8 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: other.restartPolicyMaxAttempts ?? restartPolicyMaxAttempts,
             restartPolicyWindow: other.restartPolicyWindow ?? restartPolicyWindow
         )
+        result.optionalDependsOn = other.dependsOn.isEmpty ? optionalDependsOn : other.optionalDependsOn
+        result.profiles = profiles + other.profiles.filter { !profiles.contains($0) }
         if other.volumes.isEmpty {
             result.volumeErrors = volumeErrors + other.volumeErrors
             result.volumeWarnings = volumeWarnings + other.volumeWarnings

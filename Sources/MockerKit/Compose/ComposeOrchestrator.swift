@@ -205,7 +205,11 @@ public actor ComposeOrchestrator {
         timeout: Int? = nil
     ) async throws -> [ComposeEvent] {
         var events: [ComposeEvent] = []
-        let containers = try await ps()
+        let all = try await ps()
+        let containers = Self.leavingDisabled(all, composeFile: composeFile)
+        let kept = Self.volumesOfDisabled(all, composeFile: composeFile, projectName: projectName)
+        let keptImages = Set(Self.disabledServices(of: all, composeFile: composeFile)
+            .map { $0.buildTag(projectName: projectName) })
 
         events += try await stopAndRemove(containers, composeFile: composeFile, timeout: timeout)
 
@@ -235,6 +239,12 @@ public actor ComposeOrchestrator {
 
         if removeVolumes {
             for fullName in Self.volumesToRemove(composeFile: composeFile, projectName: projectName) {
+                // A directory volume would be deleted under a container that still mounts it.
+                if kept.contains(fullName) {
+                    FileHandle.standardError.write(Data(
+                        "WARNING: volume \(fullName) is kept: a service of an inactive profile uses it\n".utf8))
+                    continue
+                }
                 do {
                     _ = try await volumeManager.remove(fullName)
                     events.append(.volumeRemoved(fullName))
@@ -252,7 +262,8 @@ public actor ComposeOrchestrator {
         if let removeImages {
             // Best-effort, like the network and volume loops: an image that is missing or
             // still used by something outside the project must not abort the teardown.
-            for tag in Self.imagesToRemove(composeFile: composeFile, projectName: projectName, mode: removeImages) {
+            for tag in Self.imagesToRemove(composeFile: composeFile, projectName: projectName, mode: removeImages)
+            where !keptImages.contains(tag) {
                 if (try? await imageManager.remove(tag)) != nil {
                     events.append(.imageRemoved(tag))
                 } else {
@@ -411,10 +422,35 @@ public actor ComposeOrchestrator {
             .map { $0.value.runtimeName(projectName: projectName) }
     }
 
-    /// List services and their status.
-    public func ps() async throws -> [ContainerInfo] {
-        let containers = try await engine.list(all: true)
-        return containers.filter { Self.belongs($0, toProject: projectName) }
+    /// The containers of the project. With a file, those of its inactive profiles are left out:
+    /// `down`, `stop` and the like do not touch them, as in Docker.
+    public func ps(actingOn composeFile: ComposeFile? = nil) async throws -> [ContainerInfo] {
+        let containers = try await engine.list(all: true).filter { Self.belongs($0, toProject: projectName) }
+        guard let composeFile else { return containers }
+        return Self.leavingDisabled(containers, composeFile: composeFile)
+    }
+
+    public nonisolated static func leavingDisabled(
+        _ containers: [ContainerInfo], composeFile: ComposeFile
+    ) -> [ContainerInfo] {
+        containers.filter { composeFile.disabledServices[$0.labels["com.mocker.compose.service"] ?? ""] == nil }
+    }
+
+    /// The disabled services that have a container, once for each.
+    private nonisolated static func disabledServices(
+        of containers: [ContainerInfo], composeFile: ComposeFile
+    ) -> [ComposeService] {
+        containers.compactMap { composeFile.disabledServices[$0.labels["com.mocker.compose.service"] ?? ""] }
+    }
+
+    /// Runtime names of the volumes that the containers of disabled services mount.
+    public nonisolated static func volumesOfDisabled(
+        _ containers: [ContainerInfo], composeFile: ComposeFile, projectName: String
+    ) -> Set<String> {
+        let specs = disabledServices(of: containers, composeFile: composeFile).flatMap(\.volumes)
+        return Set(specs.compactMap { spec in
+            (try? VolumeMount.parse(spec)).flatMap { composeFile.volumes[$0.source]?.runtimeName(projectName: projectName) }
+        })
     }
 
     /// Whether a container belongs to this project, by the label written when compose

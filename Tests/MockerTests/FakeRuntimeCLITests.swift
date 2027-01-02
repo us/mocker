@@ -192,6 +192,30 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("compose profiles select the services, and down leaves the containers of the others")
+    func composeProfiles() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n  debug: {image: debug, profiles: [dev]}\n")
+            let services = ["compose", "config", "--services"]
+            #expect(try m.mocker(services).out == "web\n")
+            #expect(try m.mocker("compose", "--profile", "dev", "config", "--services").out == "debug\nweb\n")
+            try "COMPOSE_PROFILES=dev\n".write(
+                to: m.folder.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+            #expect(try m.mocker(services).out == "debug\nweb\n")
+            // The flag replaces the variable.
+            #expect(try m.mocker("compose", "--profile=other", "config", "--services").out == "web\n")
+            #expect(try m.mocker("compose", "config", "--profiles").out == "dev\n")
+            try FileManager.default.removeItem(at: m.folder.appendingPathComponent(".env"))
+
+            try await m.add("shop-web-1", service: "web")
+            try await m.add("shop-debug-1", service: "debug")
+            #expect(try m.mocker("compose", "ps", "debug").code == 0)
+            try m.mocker("compose", "down")
+            #expect(try m.running == ["shop-debug-1"])
+            #expect(try await m.recorded() == ["shop-debug-1"])
+        }
+    }
+
     @Test("compose stop says which ones stopped")
     func composeStop() async throws {
         try await machine { m in

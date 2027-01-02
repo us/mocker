@@ -59,12 +59,17 @@ struct ComposeOptions: ParsableArguments {
     @Option(name: .customLong("project-directory"), help: "Specify an alternate working directory")
     var projectDirectory: String?
 
+    @Option(name: .customLong("profile"), parsing: .singleValue,
+            help: "Specify a profile to enable (repeatable; \"*\" enables all)")
+    var profiles: [String] = []
+
     /// Declared once here rather than per subcommand: every compose subcommand accepts
     /// `--dry-run`, and each mutating one returns early instead of touching the runtime.
     @Flag(name: .customLong("dry-run"), help: "Execute command in dry run mode")
     var dryRun = false
 
-    func loadCompose() throws -> (ComposeFile, projectName: String, projectDir: URL) {
+    /// `targets` are the services named on the command line: they are enabled whatever their profile.
+    func loadCompose(targets: [String] = []) throws -> (ComposeFile, projectName: String, projectDir: URL) {
         let cwd = FileManager.default.currentDirectoryPath
         let projectDir = ComposeFile.resolveProjectDirectory(
             explicit: projectDirectory, files: files, cwd: cwd
@@ -120,7 +125,8 @@ struct ComposeOptions: ParsableArguments {
         for name in composeFile.unsetVariables.sorted() {
             FileHandle.standardError.write(Data("WARNING: the variable \(name) is not set, an empty text is used\n".utf8))
         }
-        return (composeFile, project, projectDir)
+        let active = ComposeFile.activeProfiles(explicit: profiles, projectDir: projectDir)
+        return (try composeFile.selecting(profiles: active, targets: targets), project, projectDir)
     }
 }
 
@@ -302,7 +308,7 @@ struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
 
     func run() async throws {
         warnAboutIgnoredOptions()
-        var (composeFile, project, projectDir) = try options.loadCompose()
+        var (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
 
         // Filter to requested services only
@@ -562,7 +568,7 @@ struct ComposeLogs: AsyncParsableCommand, IgnoresOptions {
 
     func run() async throws {
         warnAboutIgnoredOptions()
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: service.map { [$0] } ?? [])
         let config = MockerConfig()
         if let service { try composeFile.validateServiceNames([service]) }
         let engine = try ContainerEngine(config: config)
@@ -579,7 +585,7 @@ struct ComposeLogs: AsyncParsableCommand, IgnoresOptions {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
+        let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets: [ContainerInfo]
         if let service {
             targets = containers.filter { ComposeOrchestrator.belongs($0, to: service, projectName: project) }
@@ -615,7 +621,7 @@ struct ComposeKill: AsyncParsableCommand {
     var signal: String?
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: service.map { [$0] } ?? [])
         let config = MockerConfig()
         if let service { try composeFile.validateServiceNames([service]) }
 
@@ -639,7 +645,7 @@ struct ComposeKill: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
+        let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets = service.map { s in containers.filter { ComposeOrchestrator.belongs($0, to: s, projectName: project) } } ?? containers
         _ = await engine.stop(targets.map(\.id))
         for c in targets { print(c.name) }
@@ -664,7 +670,7 @@ struct ComposeRestart: AsyncParsableCommand {
     var timeout: Int?
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: service.map { [$0] } ?? [])
         let config = MockerConfig()
         if let service { try composeFile.validateServiceNames([service]) }
 
@@ -762,7 +768,7 @@ struct ComposeBuildCommand: AsyncParsableCommand, IgnoresOptions {
 
     func run() async throws {
         warnAboutIgnoredOptions()
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -841,7 +847,7 @@ struct ComposePull: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, _, _) = try options.loadCompose()
+        let (composeFile, _, _) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -896,7 +902,7 @@ struct ComposePush: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, _, _) = try options.loadCompose()
+        let (composeFile, _, _) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -1120,7 +1126,7 @@ struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
 
     func run() async throws {
         warnAboutIgnoredOptions()
-        let (composeFile, _, _) = try options.loadCompose()
+        let (composeFile, _, _) = try options.loadCompose(targets: [service])
         let config = MockerConfig()
 
         guard let svc = composeFile.services[service] else {
@@ -1192,7 +1198,7 @@ struct ComposeStop: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -1215,7 +1221,7 @@ struct ComposeStop: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
+        let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets = services.isEmpty
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
@@ -1260,7 +1266,7 @@ struct ComposeStart: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -1283,7 +1289,7 @@ struct ComposeStart: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
+        let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets = services.isEmpty
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
@@ -1318,7 +1324,7 @@ struct ComposeRm: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -1456,7 +1462,6 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         if noInterpolate { ignored.append("--no-interpolate") }
         if noNormalize { ignored.append("--no-normalize") }
         if output != nil { ignored.append("--output") }
-        if profiles { ignored.append("--profiles") }
         if resolveImageDigests { ignored.append("--resolve-image-digests") }
         if variables { ignored.append("--variables") }
         return ignored
@@ -1477,6 +1482,14 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         // The output may be saved in another folder.
         if !noPathResolution { composeFile.anchorRelativePaths(to: projectDir) }
         if quiet { return }
+
+        if profiles {
+            let all = Array(composeFile.services.values) + Array(composeFile.disabledServices.values)
+            for name in Set(all.flatMap(\.profiles)).sorted() {
+                print(name)
+            }
+            return
+        }
 
         if services {
             for name in composeFile.services.keys.sorted() {
@@ -1571,6 +1584,7 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
             list("command", svc.command)
             list("volumes", svc.volumes)
             list("networks", svc.networks)
+            list("profiles", svc.profiles)
             list("depends_on", svc.dependsOn.sorted())
             list("labels", svc.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" })
             scalar("restart", svc.restart)
@@ -1684,7 +1698,7 @@ struct ComposeCreate: AsyncParsableCommand, IgnoresOptions {
     func run() async throws {
         warnAboutIgnoredOptions()
         // create is essentially up without starting — for now delegate to up
-        var (composeFile, project, projectDir) = try options.loadCompose()
+        var (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
 
         if !services.isEmpty {
@@ -1873,7 +1887,7 @@ struct ComposePause: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -1896,7 +1910,7 @@ struct ComposePause: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
+        let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets = services.isEmpty
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
@@ -1920,7 +1934,7 @@ struct ComposeUnpause: AsyncParsableCommand {
     var services: [String] = []
 
     func run() async throws {
-        let (composeFile, project, projectDir) = try options.loadCompose()
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
         try composeFile.validateServiceNames(services)
 
@@ -1943,7 +1957,7 @@ struct ComposeUnpause: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        let containers = try await orchestrator.ps()
+        let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets = services.isEmpty
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }

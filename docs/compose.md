@@ -64,7 +64,7 @@ services that set it. The file still runs. These keys are honoured:
 | Where | Keys |
 |---|---|
 | top level | `services`, `networks`, `volumes`, `include`, `name` |
-| service | `image`, `build`, `command`, `entrypoint`, `environment`, `ports`, `volumes`, `networks`, `depends_on`, `labels`, `working_dir`, `platform`, `mem_limit`, `cpus` |
+| service | `image`, `build`, `command`, `entrypoint`, `environment`, `ports`, `volumes`, `networks`, `depends_on`, `labels`, `working_dir`, `platform`, `mem_limit`, `cpus`, `profiles` |
 | `build` | `context`, `dockerfile`, `target`, `args` |
 | `depends_on` | `condition: service_started` (start order only) |
 | `deploy` | `resources.limits.memory`, `resources.limits.cpus` |
@@ -120,6 +120,13 @@ services:
 ```
 
 ---
+
+## Profiles
+
+A service with `profiles` starts only when one of them is active. Name them with `--profile NAME`
+(repeatable), or else in `COMPOSE_PROFILES` (comma separated), from the shell or `.env`; `*` is every
+profile. A service named on the command line is enabled without that. `down`, `stop`, `kill` and
+`logs` leave the containers of inactive profiles alone.
 
 ## Environment Variables
 
