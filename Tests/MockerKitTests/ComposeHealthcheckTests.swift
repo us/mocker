@@ -56,6 +56,17 @@ struct ComposeHealthcheckTests {
         #expect(try merged("{depends_on: !override {a: {condition: service_healthy}}}") == ["a"])
     }
 
+    @Test("a dependency left out by its profile is not waited for")
+    func profiles() throws {
+        let file = try ComposeFile.parse("""
+            services:
+              web: {image: w, depends_on: {db: {condition: service_healthy, required: false}}}
+              db: {image: db, profiles: [x]}
+            """).selecting(profiles: [])
+        #expect(file.services["web"]?.dependsOn == [])
+        #expect(file.services["db"] == nil)
+    }
+
     @Test("a later file can drop a healthcheck")
     func reset() throws {
         let base = try ComposeFile.parse("services: {db: {image: db, healthcheck: {test: a}}}")
@@ -71,5 +82,16 @@ struct ComposeHealthcheckTests {
         #expect(check?.command == ["/bin/sh", "-c", "a"])
         #expect(check?.retries == 5)
         #expect(check?.interval == .seconds(2))
+    }
+
+    @Test("disable and test override each other's file only when they say so")
+    func disable() throws {
+        func merged(_ first: String, _ second: String) throws -> [String]? {
+            let files = try [first, second].map { try ComposeFile.parse("services: {db: {healthcheck: \($0)}}") }
+            return ComposeFile.merge(files).services["db"]?.healthcheck?.command
+        }
+        #expect(try merged("{test: [CMD, a]}", "{disable: false}") == ["a"])
+        #expect(try merged("{disable: true}", "{test: [CMD, a]}") == [])
+        #expect(try merged("{test: [CMD, a], disable: true}", "{disable: false}") == ["a"])
     }
 }

@@ -73,6 +73,8 @@ struct FakeRuntimeCLITests {
                     [ -e "../exits-$3" ] || touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
                   exec) [ "$6" != tee ] || cat >/dev/null; [ -e ../lenient ] && exit 0
                     [ "$2" = -i ] && exit 1
+                    [ -e ../slow-exec ] && exec sleep 5
+                    [ -e ../forgets ] && { rm -f ../.mocker/containers/*.json; exit 1; }
                     n=$(cat ../tries 2>/dev/null || echo 0); echo $((n+1)) > ../tries
                     [ "$n" -ge "$(cat ../failing 2>/dev/null || echo 0)" ] ;;
                   *) [ -e ../lenient ] ;;
@@ -150,6 +152,12 @@ struct FakeRuntimeCLITests {
         func failExec(_ count: Int) throws {
             try "\(count)".write(to: root.appendingPathComponent("failing"), atomically: true, encoding: .utf8)
         }
+
+        /// A command run in a container takes 5 seconds, and then succeeds.
+        func slowExec() throws { try Data().write(to: root.appendingPathComponent("slow-exec")) }
+
+        /// The first command run in a container loses mocker's records, so the next inspect fails.
+        func forgetOnExec() throws { try Data().write(to: root.appendingPathComponent("forgets")) }
 
         /// A container of this name exits as soon as it is run.
         func exits(_ name: String) throws { try Data().write(to: root.appendingPathComponent("exits-\(name)")) }
@@ -523,7 +531,6 @@ struct FakeRuntimeCLITests {
     @Test("compose up fails and leaves the dependent out when the dependency cannot get healthy", arguments: [
         ("{test: exit 1, interval: 10ms, retries: 2}", false, "is unhealthy", 3),
         ("{test: exit 1, interval: 10ms}", true, "exited", 0),
-        ("{disable: true}", false, "has no healthcheck", 0),
     ])
     func composeUnhealthy(healthcheck: String, exits: Bool, why: String, checks: Int) async throws {
         try await machine { m in
@@ -549,6 +556,77 @@ struct FakeRuntimeCLITests {
             #expect(up.code == 0, "\(up.err)")
             #expect(up.err.contains("WARNING: optional dependency db"), "\(up.err)")
             #expect(try m.running == ["shop-db-1", "shop-web-1"])
+        }
+    }
+
+    @Test("compose up warns and goes on when the dependency has no healthcheck in the file", arguments: [
+        "{disable: true}", "{interval: 1s}",
+    ])
+    func composeNoHealthcheck(healthcheck: String) async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile(healthcheck))
+            try m.dockerfile()
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+            #expect(up.err.contains("web starts without waiting for db"), "\(up.err)")
+            #expect(try startsAndChecks(m) == ["run shop-db-1", "run shop-web-1"])
+        }
+    }
+
+    @Test("a check that runs into its timeout is a failure")
+    func composeCheckTimeout() async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile("{test: ready, interval: 10ms, timeout: 200ms, retries: 1}"))
+            try m.dockerfile()
+            try m.slowExec()
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code != 0)
+            #expect(up.err.contains("shop-db-1 is unhealthy"), "\(up.err)")
+        }
+    }
+
+    @Test("failures inside start_period do not count")
+    func composeStartPeriod() async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile(
+                "{test: ready, interval: 10ms, retries: 1, start_period: 1m, start_interval: 10ms}"))
+            try m.dockerfile()
+            try m.failExec(3)
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+            #expect(try startsAndChecks(m).count == 6)
+        }
+    }
+
+    @Test("compose up removes nothing while a dependency that stays is unhealthy")
+    func composeKeptUnhealthy() async throws {
+        try await machine { m in
+            func file(_ tag: String) -> String {
+                Self.waitingFile("{test: ready, interval: 10ms, retries: 1}")
+                    .replacingOccurrences(of: "web: {build: .,", with: "web: {build: ., labels: {v: \"\(tag)\"},")
+            }
+            try m.compose(file("1"))
+            try m.dockerfile()
+            #expect(try m.mocker("compose", "up", "-d").code == 0)
+            try m.compose(file("2"))
+            try m.failExec(100)
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code != 0, "\(up.out)")
+            #expect(try m.running == ["shop-db-1", "shop-web-1"])
+            #expect(try m.calls.contains { $0.hasPrefix("delete") } == false)
+        }
+    }
+
+    @Test("an inspect that fails while waiting is reported as it is, not as an exit")
+    func composeInspectFails() async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile("{test: ready, interval: 10ms}"))
+            try m.dockerfile()
+            try m.forgetOnExec()
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code != 0)
+            #expect(up.err.contains("shop-db-1"), "\(up.err)")
+            #expect(!up.err.contains("exited"), "\(up.err)")
         }
     }
 

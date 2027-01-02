@@ -132,13 +132,23 @@ public actor ComposeOrchestrator {
         let replaced = Set(actions.filter { $0.kind == .removeAndRecreate }.compactMap { action in
             observed.first { $0.serviceName == action.serviceName }?.name
         })
+        // A dependency that stays as it is has to be healthy before anything is removed for a
+        // service that waits for it.
+        let kept = Set(actions.filter { $0.kind == .keep }.map(\.serviceName))
+            .filter { composeFile.services[$0]?.healthcheck?.command.isEmpty == false }
+        var healthy: Set<String> = []
+        for action in actions where action.kind != .keep {
+            guard var service = composeFile.services[action.serviceName] else { continue }
+            service.dependsOn = service.dependsOn.filter(kept.contains)
+            healthy.formUnion(try await waitForDependencies(of: service, in: composeFile, healthy: healthy))
+        }
+
         if !replaced.isEmpty {
             events += try await stopAndRemove(
                 try await ps().filter { replaced.contains($0.name) }, composeFile: composeFile)
         }
 
         // Start services in dependency order
-        var healthy: Set<String> = []
         for action in actions {
             let serviceName = action.serviceName
             if action.kind != .keep, let service = composeFile.services[serviceName] {

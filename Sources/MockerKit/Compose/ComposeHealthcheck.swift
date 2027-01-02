@@ -3,15 +3,17 @@ import Foundation
 /// A service's `healthcheck`, as the file has it: a later file overrides it key by key.
 /// The runtime runs no checks, so mocker does, and only while `up` waits for a dependency.
 public struct ComposeHealthcheck: Sendable, Equatable {
-    /// What runs in the container. Empty: switched off.
+    /// What runs in the container. Empty: `NONE`.
     var test: [String]?
+    /// Apart from `test`, so that a later file can switch the check off and on again.
+    var disable: Bool?
     var interval: Duration?
     var timeout: Duration?
     var startPeriod: Duration?
     var startInterval: Duration?
     var retries: Int?
 
-    var command: [String] { test ?? [] }
+    var command: [String] { disable == true ? [] : test ?? [] }
 
     init(_ dict: [String: Any], service: String) throws {
         func invalid(_ what: String) -> MockerError {
@@ -47,12 +49,13 @@ public struct ComposeHealthcheck: Sendable, Equatable {
         } else if let line = dict["test"] as? String, !line.isEmpty {
             test = ["/bin/sh", "-c", line]
         }
-        if ComposeFile.bool(dict["disable"]) == true { test = [] }
+        disable = ComposeFile.bool(dict["disable"])
     }
 
     func merged(with other: ComposeHealthcheck) -> ComposeHealthcheck {
         var result = self
         result.test = other.test ?? test
+        result.disable = other.disable ?? disable
         result.interval = other.interval ?? interval
         result.timeout = other.timeout ?? timeout
         result.startPeriod = other.startPeriod ?? startPeriod
@@ -81,7 +84,8 @@ public struct ComposeHealthcheck: Sendable, Equatable {
 
 extension ComposeOrchestrator {
     /// Returns once every `service_healthy` dependency of `service` is healthy, with their names.
-    /// Throws for one that cannot get there, unless it is `required: false`.
+    /// Throws for one that cannot get there, unless it is `required: false`. One without a
+    /// healthcheck is not waited for.
     /// - Parameter healthy: dependencies that an earlier call has already seen healthy.
     @discardableResult
     public func waitForDependencies(
@@ -96,6 +100,12 @@ extension ComposeOrchestrator {
         var passed: Set<String> = []
         for name in pending {
             guard let dependency = composeFile.services[name] else { continue }
+            guard dependency.healthcheck?.command.isEmpty == false else {
+                FileHandle.standardError.write(Data((
+                    "WARNING: \(service.name) starts without waiting for \(name), which has no healthcheck "
+                        + "in the Compose file (the image's HEALTHCHECK is not read)\n").utf8))
+                continue
+            }
             do {
                 try await waitUntilHealthy(dependency)
                 passed.insert(name)
@@ -112,16 +122,14 @@ extension ComposeOrchestrator {
         func failed(_ why: String) -> MockerError {
             .operationFailed("dependency failed to start: container \(container) \(why)")
         }
-        guard let check = service.healthcheck, !check.command.isEmpty else {
-            throw failed("has no healthcheck in the Compose file (the image's HEALTHCHECK is not read)")
-        }
+        guard let check = service.healthcheck else { return }
         let interval = check.interval ?? .seconds(30)
         let startPeriod = check.startPeriod ?? .zero
         let began = ContinuousClock.now
         var failures = 0
         var first = true
         while true {
-            guard (try? await engine.inspect(container))?.state == .running else { throw failed("exited") }
+            guard try await engine.inspect(container).state == .running else { throw failed("exited") }
             if await Self.passes(check.command, in: container, timeout: check.timeout ?? .seconds(30)) { return }
             let starting = ContinuousClock.now - began < startPeriod
             // The first try is made at once, ahead of Docker's first one, so it does not count.
