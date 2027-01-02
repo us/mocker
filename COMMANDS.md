@@ -1434,13 +1434,13 @@ Management command grouping all container operations. Subcommands: `attach`, `co
 
 Management command grouping all image operations. Subcommands: `build`, `history`, `import`, `inspect`, `ls` (default), `prune`, `pull`, `push`, `rm`, `rmi`, `save`, `tag`.
 
-### `mocker container prune` [unsupported]
+### `mocker container prune`
 
 Remove all stopped containers.
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--filter` | | Provide filter values (e.g. "until=<timestamp>") |
+| `--filter` | | Not supported: the command stops without removing anything |
 | `--force` | `-f` | Do not prompt for confirmation |
 
 ### `mocker image inspect`
