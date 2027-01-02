@@ -137,10 +137,11 @@ struct FakeRuntimeCLITests {
     @Test("compose restart removes nothing of a service that is in another file")
     func composeRestart() async throws {
         try await machine { m in
-            try m.compose("services:\n  web: {image: web}\n")
+            try m.compose("services:\n  web: {build: .}\n")
             try await m.add("shop-web-1", service: "web")
             try await m.add("shop-db-1", service: "db")
-            // The stand-in cannot run an image: what counts is what was taken away before.
+            // There is no Dockerfile, so it ends before the new start: what counts is what was taken
+            // away by then. An `image` would be asked for at the real registry.
             try m.mocker("compose", "restart")
             #expect(try m.running == ["shop-db-1"])
             #expect(try await m.recorded() == ["shop-db-1"])
