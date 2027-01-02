@@ -675,7 +675,7 @@ mocker search [OPTIONS] TERM
 
 ## Registry & Authentication
 
-### `mocker login` [unsupported]
+### `mocker login`
 
 Authenticate to a registry.
 
@@ -689,7 +689,7 @@ mocker login [OPTIONS] [SERVER]
 | `--password` | `-p` | Password or Personal Access Token |
 | `--password-stdin` | | Take the password from stdin |
 
-### `mocker logout` [unsupported]
+### `mocker logout`
 
 Log out from a registry.
 
