@@ -441,8 +441,8 @@ struct FakeRuntimeCLITests {
     @Test("compose up, create and run name the keys without effect, ps does not")
     func composeUnreadKeys() async throws {
         try await machine { m in
-            try m.compose("services:\n  web: {image: web, user: app}\n")
-            let line = "WARNING: user is ignored, the container runs as the image's user (web)\n"
+            try m.compose("services:\n  web: {image: web, tmpfs: /t}\n")
+            let line = "WARNING: tmpfs is ignored, nothing is mounted there (web)\n"
             for command in [["up"], ["create"], ["run", "web"]] {
                 let result = try m.mocker(["compose"] + command)
                 #expect(result.err.contains(line), "\(command): \(result.err)")
