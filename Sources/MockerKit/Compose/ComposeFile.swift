@@ -275,12 +275,13 @@ public struct ComposeFile: Sendable {
     /// Rewrite every service's relative bind-mount sources and build context to
     /// absolute paths under `dir`. Named volumes, anonymous volumes and
     /// already-absolute paths are left untouched.
-    mutating func anchorRelativePaths(to dir: URL) {
+    public mutating func anchorRelativePaths(to dir: URL) {
         for (name, service) in services {
             services[name]?.volumes = service.volumes.map { Self.anchorVolumeSpec($0, to: dir) }
             // `build.dockerfile` needs no anchoring of its own: it is resolved against
             // the build context, which is absolute once this runs.
-            guard var build = service.build, !build.context.hasPrefix("/") else { continue }
+            guard var build = service.build, !build.context.hasPrefix("/"),
+                  !build.context.contains("://"), !build.context.hasPrefix("git@") else { continue }
             build.context = dir.appendingPathComponent(build.context).standardized.path
             services[name]?.build = build
         }
@@ -847,7 +848,8 @@ public struct ComposeService: Sendable {
             for (k, v) in dict { env[k] = "\(v)" }
         } else if let list = value as? [String] {
             for item in list {
-                let parts = item.split(separator: "=", maxSplits: 1)
+                // `KEY=` sets an empty value.
+                let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
                 if parts.count == 2 {
                     env[String(parts[0])] = String(parts[1])
                 }

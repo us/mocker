@@ -1456,13 +1456,18 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
 
     func run() async throws {
         warnAboutIgnoredOptions()
-        let (composeFile, project, _) = try options.loadCompose()
+        let (loaded, project, projectDir) = try options.loadCompose()
+        var composeFile = loaded
 
         // What `up` refuses must not pass here: scripts use `config -q` as the check before it.
-        if !noConsistency {
-            try composeFile.validateNetworkReferences()
-            try composeFile.validateVolumes()
+        if !noConsistency { try composeFile.validateNetworkReferences() }
+        // Always: a volume that cannot be honoured would be missing in the output.
+        try composeFile.validateVolumes()
+        for warning in composeFile.volumeWarnings {
+            FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
         }
+        // The output may be saved in another folder.
+        if !noPathResolution { composeFile.anchorRelativePaths(to: projectDir) }
         if quiet { return }
 
         if services {
@@ -1497,7 +1502,9 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
     static func yamlScalar(_ value: String) -> String {
         let needsQuoting = value.contains("#") || value.contains(":") || value.contains("\n")
             || value != value.trimmingCharacters(in: .whitespaces)
-            || value.isEmpty
+            // A number (`3.10` would come back as 3.1), or a sign YAML gives a meaning.
+            || value.first.map { !$0.isLetter && $0 != "/" } ?? true
+            || ["true", "false", "yes", "no", "on", "off", "null", "y", "n"].contains(value.lowercased())
         return needsQuoting ? quoted(value) : value
     }
 
@@ -1514,7 +1521,7 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         var lines: [String] = []
         // Non-optional on purpose: this printed a literal `default` for years because the
         // resolved name was available at the call site and simply not passed in.
-        lines.append("name: \(projectName)")
+        lines.append("name: \(yamlScalar(projectName))")
         lines.append("services:")
         for (name, svc) in composeFile.services.sorted(by: { $0.key < $1.key }) {
             lines.append("  \(name):")
