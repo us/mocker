@@ -93,7 +93,6 @@ struct ComposeKeyWarningTests {
             "env_file is ignored, its variables are missing in the container (db)",
             "healthcheck is ignored, nothing waits for it (db, web)",
             "networks.front.aliases is ignored (web)",
-            "profiles is ignored, the service starts anyway (db)",
             "restart is ignored, a container that stops is not started again (web)",
             "secrets is ignored, the files are missing in the container (db)",
             "volumes.bind.create_host_path is ignored (web)",

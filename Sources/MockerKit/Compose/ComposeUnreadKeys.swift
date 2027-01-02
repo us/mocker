@@ -14,7 +14,7 @@ public struct ComposeUnreadKeys: Sendable {
         "build", "build.context", "build.dockerfile", "build.target", "build.args",
         "command", "entrypoint", "environment", "ports", "labels", "working_dir", "platform",
         "networks",
-        "depends_on", "depends_on.required",
+        "depends_on", "depends_on.required", "profiles",
         "volumes", "volumes.type", "volumes.source", "volumes.target", "volumes.read_only",
         // These two ask for what mocker does anyway.
         "volumes.consistency", "volumes.volume.nocopy",
@@ -26,7 +26,7 @@ public struct ComposeUnreadKeys: Sendable {
     ]
 
     /// `compose run` takes only the image from the file, the rest comes from its command line.
-    static let honouredByRun: Set<String> = ["image"]
+    static let honouredByRun: Set<String> = ["image", "profiles"]
 
     /// Values that give the same result as leaving the key out. `false` and empty do too.
     private static let defaults: [String: Set<String>] = [
@@ -50,7 +50,6 @@ public struct ComposeUnreadKeys: Sendable {
         "extends": "nothing is taken over from the other service",
         "healthcheck": "nothing waits for it",
         "network_mode": "the service joins the project network",
-        "profiles": "the service starts anyway",
         "restart": "a container that stops is not started again",
         "scale": "one container is started",
         "secrets": "the files are missing in the container",
