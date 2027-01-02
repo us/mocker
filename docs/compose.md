@@ -72,7 +72,19 @@ services that set it. The file still runs. These keys are honoured:
 | `networks.<name>` | `driver` (`bridge`), `name`, `external` |
 | `volumes.<name>` | `name`, `external` |
 
-`compose run` takes only `image` from the service, the rest comes from its command line.
+`compose run` uses the service in the same way as `up`, with these differences, as in Docker:
+
+- Its `ports` are published only with `--service-ports`; `--publish` publishes others.
+- The container is named `<project>-<service>-run-<id>` (or `--name`). `up`, `stop`, `restart`, `logs` and the other
+  commands leave it alone, `ps` shows it with `-a`, and `down` removes it
+  only with `--remove-orphans`; `down -v` keeps the volumes it uses.
+- A command, `-e`, `-v`, `-w`, `-u`, `-l` and `--entrypoint` on the command line win over the file.
+- The services in `depends_on` are started first, unless `--no-deps`.
+- A named volume that only one service mounts attaches to one running container: `run` stops with an error while
+  that service is up. Use `compose exec`, or stop the service.
+
+A foreground `compose run` cannot find the other services by name: mocker writes the names into the `/etc/hosts` of a
+running container, which is too late for a command that has already started. With `-d` they are written.
 
 Supported fields per service:
 

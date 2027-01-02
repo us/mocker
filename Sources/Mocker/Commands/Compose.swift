@@ -412,7 +412,8 @@ struct ComposeDown: AsyncParsableCommand {
 
         let events = try await orchestrator.down(
             composeFile: composeFile, removeVolumes: volumes,
-            removeImages: removeImages, timeout: timeout
+            removeImages: removeImages, timeout: timeout,
+            removeOrphans: removeOrphans
         )
         let totalResources = events.count
         ComposeFormatter.printEvents(events, total: totalResources)
@@ -484,12 +485,12 @@ struct ComposePS: AsyncParsableCommand {
             volumeManager: volumeManager
         )
 
-        var containers = try await orchestrator.ps()
+        // As in Docker, `-a` also shows the one-off containers of `compose run`.
+        var containers = try await orchestrator.ps(includeOneOffs: all)
 
         if !services.isEmpty {
-            containers = containers.filter { c in
-                services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) }
-            }
+            // Not `belongs(to:)`, which leaves the one-offs out.
+            containers = containers.filter { services.contains($0.labels["com.mocker.compose.service"] ?? "") }
         }
 
         if quiet {
@@ -1103,79 +1104,118 @@ struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
         if command.first == "--" {
             command.removeFirst()
         }
+        if servicePorts && !publish.isEmpty {
+            throw ValidationError("--service-ports and --publish are incompatible")
+        }
+        if let item = label.first(where: { !$0.contains("=") }) {
+            throw ValidationError("label must be set as KEY=VALUE: \(item)")
+        }
     }
 
     var ignoredOptions: [String] {
         var ignored: [String] = []
-        if user != nil { ignored.append("--user") }
-        if !volume.isEmpty { ignored.append("--volume") }
-        if !publish.isEmpty { ignored.append("--publish") }
-        if build { ignored.append("--build") }
         if !capAdd.isEmpty { ignored.append("--cap-add") }
         if !capDrop.isEmpty { ignored.append("--cap-drop") }
         if !envFromFile.isEmpty { ignored.append("--env-from-file") }
-        if !label.isEmpty { ignored.append("--label") }
-        if name != nil { ignored.append("--name") }
-        if pullPolicy != nil && pullPolicy != "missing" { ignored.append("--pull") }
+        if let pullPolicy, !["missing", "always"].contains(pullPolicy) { ignored.append("--pull") }
         if removeOrphans { ignored.append("--remove-orphans") }
-        if servicePorts { ignored.append("--service-ports") }
         if useAliases { ignored.append("--use-aliases") }
         if publishAll { ignored.append("--publish-all") }
         return ignored
     }
 
+    /// The service with what the command line says in place of the file.
+    func overriding(_ service: ComposeService, environment shell: [String: String]) -> ComposeService {
+        var result = service
+        for item in env {
+            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            // A bare name takes the shell's value.
+            if let value = parts.count == 2 ? parts[1] : shell[item] { result.environment[parts[0]] = value }
+        }
+        for item in label {
+            let parts = item.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            result.labels[parts[0]] = parts[parts.count - 1]
+        }
+        if !command.isEmpty { result.command = command }
+        if let entrypoint {
+            // A new entrypoint drops the file's command, as in Docker.
+            result.entrypoint = entrypoint.split(separator: " ").map(String.init)
+            result.command = command
+        }
+        if let workdir { result.workingDir = workdir }
+        // Published only on request, unlike `up`.
+        if !servicePorts { result.ports = publish }
+        return result
+    }
+
     func run() async throws {
         warnAboutIgnoredOptions()
-        let (composeFile, _, _) = try options.loadCompose(targets: [service])
+        let (composeFile, project, projectDir) = try options.loadCompose(targets: [service])
         let config = MockerConfig()
 
         guard let svc = composeFile.services[service] else {
             throw MockerError.operationFailed("no such service: \(service)")
         }
 
-        guard let image = svc.image else {
-            throw MockerError.operationFailed("service \(service) has no image")
+        guard svc.image != nil || svc.build != nil else {
+            throw MockerError.operationFailed("service \(service) has neither image nor build")
         }
 
         if options.dryRun {
-            ComposeDryRun.report("run", targets: [image])
+            ComposeDryRun.report("run", targets: [svc.buildTag(projectName: project)])
             return
         }
 
         var replaced: Set<String> = noDeps ? ["depends_on"] : []
-        if !command.isEmpty { replaced.insert("command") }
+        if !command.isEmpty || entrypoint != nil { replaced.insert("command") }
         if entrypoint != nil { replaced.insert("entrypoint") }
         if workdir != nil { replaced.insert("working_dir") }
-        for warning in composeFile.unreadKeyWarnings(run: service, replaced: replaced) {
+        if user != nil { replaced.insert("user") }
+        for warning in composeFile.filtering(services: [service]).volumeWarnings
+            + composeFile.unreadKeyWarnings(run: service, replaced: replaced) {
             FileHandle.standardError.write(Data("WARNING: \(warning)\n".utf8))
         }
 
+        try config.ensureDirectories()
         let engine = try ContainerEngine(config: config)
+        let orchestrator = ComposeOrchestrator(
+            projectName: project,
+            projectDir: projectDir,
+            engine: engine,
+            imageManager: try ImageManager(config: config),
+            networkManager: try NetworkManager(config: config),
+            volumeManager: try VolumeManager(config: config),
+            buildOutput: .standardError
+        )
 
-        var environment: [String: String] = [:]
-        for item in env {
-            let parts = item.split(separator: "=", maxSplits: 1)
-            guard parts.count == 2 else { continue }
-            environment[String(parts[0])] = String(parts[1])
+        let oneOff = overriding(svc, environment: ProcessInfo.processInfo.environment)
+        try await orchestrator.checkVolumesFree(oneOff, composeFile: composeFile, volumes: volume)
+
+        // Nothing is printed for them: stdout belongs to the command.
+        if !noDeps && !svc.dependsOn.isEmpty {
+            var dependencies = composeFile.filtering(services: svc.dependsOn)
+            dependencies.services[service] = nil
+            _ = try await orchestrator.up(composeFile: dependencies, detach: true)
         }
 
-        let containerConfig = ContainerConfig(
-            image: image,
-            command: command,
-            environment: environment,
-            detach: detach,
-            interactive: interactive,
-            tty: tty && !noTty,
-            workingDir: workdir,
-            entrypoint: entrypoint,
-            rm: rm
-        )
+        var containerConfig = try await orchestrator.oneOffConfig(
+            oneOff,
+            composeFile: composeFile, volumes: volume, build: build, pull: pullPolicy == "always")
+        if let name { containerConfig.name = name }
+        if let user { containerConfig.user = user }
+        containerConfig.detach = detach
+        containerConfig.interactive = interactive
+        containerConfig.tty = tty && !noTty
+        containerConfig.rm = rm
 
         if detach {
             print(try await engine.run(containerConfig).id)
+            await orchestrator.injectServiceHostnames()
             return
         }
         // Foreground: the runtime streams output, honours --rm and returns the exit code.
+        // ponytail: /etc/hosts is written into a running container, which is too late for the
+        // command here, so it gets no service names.
         let status = try await engine.runAttached(containerConfig)
         if status != 0 { throw ExitCode(status) }
     }

@@ -35,7 +35,7 @@ struct IgnoredOptionsTests {
         #expect(try ComposeCreate.parse(["--scale", "web=3"]).ignoredOptions == ["--scale"])
         #expect(try ComposeRun.parse(["--rm", "-e", "A=1", "--no-deps", "web"]).ignoredOptions.isEmpty)
         #expect(try ComposeRun.parse(["-u", "1000", "--cap-drop", "ALL", "--env-from-file", ".env", "web"]).ignoredOptions
-            == ["--user", "--cap-drop", "--env-from-file"])
+            == ["--cap-drop", "--env-from-file"])
     }
 
     @Test("compose config names the lists it does not print")

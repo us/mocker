@@ -109,7 +109,7 @@ struct ComposeKeyWarningTests {
             == ["user is ignored, the container runs as the image's user (web)"])
     }
 
-    @Test("compose run says what it leaves out, unless the command line gives it")
+    @Test("compose run names what it leaves out, in the service and its dependencies")
     func run() throws {
         let file = try ComposeFile.parse("""
             services:
@@ -117,8 +117,11 @@ struct ComposeKeyWarningTests {
               db: {image: db, user: b}
             """)
         #expect(file.unreadKeyWarnings(run: "web", replaced: ["command", "depends_on"]) == [
-            "environment is ignored by compose run (web)",
             "user is ignored, the container runs as the image's user (web)",
+        ])
+        // The dependencies are started too.
+        #expect(file.unreadKeyWarnings(run: "web", replaced: []) == [
+            "user is ignored, the container runs as the image's user (db, web)",
         ])
     }
 }
