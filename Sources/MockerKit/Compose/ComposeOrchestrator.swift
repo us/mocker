@@ -60,13 +60,15 @@ public actor ComposeOrchestrator {
     ///   - forceRecreate: recreate every project container regardless of hash
     ///     (compose `--force-recreate`).
     ///   - noRecreate: never recreate existing project containers (compose `--no-recreate`).
+    ///   - start: false only creates the containers (compose `create`, `up --no-start`).
     public func up(
         composeFile: ComposeFile,
         detach: Bool = false,
         build: Bool = false,
         noBuild: Bool = false,
         forceRecreate: Bool = false,
-        noRecreate: Bool = false
+        noRecreate: Bool = false,
+        start: Bool = true
     ) async throws -> [ComposeEvent] {
         try composeFile.checkEnvFiles()
         var events: [ComposeEvent] = []
@@ -137,7 +139,7 @@ public actor ComposeOrchestrator {
         let kept = Set(actions.filter { $0.kind == .keep }.map(\.serviceName))
             .filter { composeFile.services[$0]?.healthcheck?.command.isEmpty == false }
         var healthy: Set<String> = []
-        for action in actions where action.kind != .keep {
+        for action in actions where start && action.kind != .keep {
             guard var service = composeFile.services[action.serviceName] else { continue }
             service.dependsOn = service.dependsOn.filter(kept.contains)
             healthy.formUnion(try await waitForDependencies(of: service, in: composeFile, healthy: healthy))
@@ -151,7 +153,7 @@ public actor ComposeOrchestrator {
         // Start services in dependency order
         for action in actions {
             let serviceName = action.serviceName
-            if action.kind != .keep, let service = composeFile.services[serviceName] {
+            if start, action.kind != .keep, let service = composeFile.services[serviceName] {
                 healthy.formUnion(try await waitForDependencies(of: service, in: composeFile, healthy: healthy))
             }
             switch action.kind {
@@ -163,13 +165,20 @@ public actor ComposeOrchestrator {
                 // or crashed) — start the existing container instead of recreating it.
                 // This mirrors Docker Compose: a no-op reconcile still starts stopped
                 // containers, it just doesn't recreate them.
-                if let existing = observed.first(where: { $0.serviceName == serviceName }) {
+                if !start {
+                    events.append(.containerCreated("\(projectName)-\(serviceName)-1"))
+                } else if let existing = observed.first(where: { $0.serviceName == serviceName }) {
                     events.append(.containerRunning(try await engine.start(existing.name).name))
                 }
             case .noOp, .removeAndRecreate:
                 guard let config = configs[serviceName] else { continue }
-                _ = try await engine.run(config)
-                events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
+                if start {
+                    _ = try await engine.run(config)
+                    events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
+                } else {
+                    _ = try await engine.create(config)
+                    events.append(.containerCreated("\(projectName)-\(serviceName)-1"))
+                }
             }
         }
 

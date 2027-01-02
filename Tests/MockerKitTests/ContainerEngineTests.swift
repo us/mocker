@@ -21,22 +21,6 @@ struct ContainerEngineTests {
         #expect(try await store.find("db-prod") != nil)
     }
 
-    @Test("Create throws unsupported error")
-    func testCreateUnsupported() async throws {
-        let config = MockerConfig()
-        try config.ensureDirectories()
-        let engine = try ContainerEngine(config: config)
-        let containerConfig = ContainerConfig(image: "alpine:latest")
-
-        do {
-            _ = try await engine.create(containerConfig)
-            #expect(Bool(false), "create should have thrown")
-        } catch {
-            let msg = "\(error)"
-            #expect(msg.contains("not supported"))
-        }
-    }
-
     @Test("Pause throws unsupported error")
     func testPauseUnsupported() async throws {
         let config = MockerConfig()

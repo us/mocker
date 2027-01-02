@@ -1042,7 +1042,7 @@ mocker compose up [OPTIONS] [SERVICE...]
 | `--watch` | | Watch source code and rebuild/refresh containers |
 | `--yes` | `-y` | Assume yes to all prompts |
 
-Accepted for compatibility, without effect; mocker names them in a warning: `--always-recreate-deps`, `--attach`, `--attach-dependencies`, `--no-attach`, `--no-deps`, `--no-start`, `--pull`, `--remove-orphans`, `--renew-anon-volumes`, `--scale`, `--timeout`, `--wait`, `--wait-timeout`, `--watch`.
+Accepted for compatibility, without effect; mocker names them in a warning: `--always-recreate-deps`, `--attach`, `--attach-dependencies`, `--no-attach`, `--no-deps`, `--pull`, `--remove-orphans`, `--renew-anon-volumes`, `--scale`, `--timeout`, `--wait`, `--wait-timeout`, `--watch`.
 
 ### `mocker compose down`
 
@@ -1318,7 +1318,7 @@ Accepted for compatibility, without effect; mocker names them in a warning: `--e
 
 ### `mocker compose create`
 
-Create containers for a service.
+Create the containers of the services without starting them, like `up --no-start`. `mocker compose start` starts them.
 
 ```
 mocker compose create [OPTIONS] [SERVICE...]

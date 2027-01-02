@@ -298,7 +298,6 @@ struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
         if attachDependencies { ignored.append("--attach-dependencies") }
         if !noAttach.isEmpty { ignored.append("--no-attach") }
         if noDeps { ignored.append("--no-deps") }
-        if noStart { ignored.append("--no-start") }
         if pullPolicy != nil && pullPolicy != "missing" { ignored.append("--pull") }
         if removeOrphans { ignored.append("--remove-orphans") }
         if renewAnonVolumes { ignored.append("--renew-anon-volumes") }
@@ -353,7 +352,8 @@ struct ComposeUp: AsyncParsableCommand, IgnoresOptions {
             build: build,
             noBuild: noBuild,
             forceRecreate: forceRecreate,
-            noRecreate: noRecreate
+            noRecreate: noRecreate,
+            start: !noStart
         )
         // Total is the work actually performed, matching `down`: counting declared
         // resources instead reported `1/2` whenever a volume already existed.
@@ -1797,7 +1797,6 @@ struct ComposeCreate: AsyncParsableCommand, IgnoresOptions {
 
     func run() async throws {
         warnAboutIgnoredOptions()
-        // create is essentially up without starting — for now delegate to up
         var (composeFile, project, projectDir) = try options.loadCompose(targets: services)
         let config = MockerConfig()
 
@@ -1838,7 +1837,8 @@ struct ComposeCreate: AsyncParsableCommand, IgnoresOptions {
             build: build,
             noBuild: noBuild,
             forceRecreate: forceRecreate,
-            noRecreate: noRecreate
+            noRecreate: noRecreate,
+            start: false
         )
         ComposeFormatter.printEvents(events, total: events.count)
     }

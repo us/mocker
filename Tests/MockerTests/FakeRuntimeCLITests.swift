@@ -71,6 +71,7 @@ struct FakeRuntimeCLITests {
                     printf '%s\\n' "$@" > ../run-args
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
                     [ -e "../exits-$3" ] || touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
+                  create) echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
                   exec) [ "$6" != tee ] || cat >/dev/null; [ -e ../lenient ] && exit 0
                     [ "$2" = -i ] && exit 1
                     [ -e ../slow-exec ] && exec sleep 5
@@ -138,13 +139,13 @@ struct FakeRuntimeCLITests {
             get throws { Set(try FileManager.default.contentsOfDirectory(atPath: live.path)) }
         }
 
-        /// The ID the image of the service `web` has from now on.
-        func image(_ id: String) throws {
+        /// The ID the image of this name has from now on; else that of the service `web`.
+        func image(_ id: String, name: String = "shop-web:latest") throws {
             let store = root.path + "/.mocker/oci-store"
             try FileManager.default.createDirectory(atPath: store, withIntermediateDirectories: true)
             let digest = "sha256:" + String(repeating: id, count: 64 / id.count + 1).prefix(64)
             try """
-                {"shop-web:latest":{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"\(digest)","size":1}}
+                {"\(name)":{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"\(digest)","size":1}}
                 """.write(toFile: store + "/state.json", atomically: true, encoding: .utf8)
         }
 
@@ -410,6 +411,39 @@ struct FakeRuntimeCLITests {
             try await m.add("shop-db-1", service: "db", running: false)
             #expect(try m.mocker("compose", "start").out
                 == "Container shop-db-1  Started\nContainer shop-web-1  Started\n")
+        }
+    }
+
+    @Test("compose create and up --no-start make the containers and start none", arguments: [
+        ["create"], ["up", "--no-start"],
+    ])
+    func composeCreate(command: [String]) async throws {
+        try await machine { m in
+            // Nothing runs, so there is no health to wait for.
+            try m.compose("""
+                services:
+                  db: {build: ., healthcheck: {test: ["CMD", "false"], interval: 1s, retries: 1}}
+                  web: {build: ., depends_on: {db: {condition: service_healthy}}}
+                """)
+            try m.dockerfile()
+            func verbs() throws -> [String] {
+                try m.calls.compactMap { $0.split(separator: " ").first.map(String.init) }
+                    .filter { ["create", "run", "start", "exec", "delete"].contains($0) }
+            }
+
+            let created = try m.mocker(["compose"] + command)
+            #expect(created.code == 0, "\(created.err)")
+            #expect(created.out.contains("Created") && !created.out.contains("Started"), "\(created.out)")
+            #expect(try verbs() == ["create", "create"])
+            #expect(try m.calls.contains { $0.hasPrefix("create") && $0.contains(" -d ") } == false)
+            #expect(try m.running == [])
+            #expect(try m.mocker("ps", "-a").out.contains("Created"))
+
+            // A second time there is nothing to do, and `start` takes the same containers.
+            #expect(try m.mocker(["compose"] + command).code == 0)
+            #expect(try verbs() == ["create", "create"])
+            #expect(try m.mocker("compose", "start").code == 0)
+            #expect(try m.running == ["shop-db-1", "shop-web-1"])
         }
     }
 
@@ -1226,6 +1260,28 @@ struct FakeRuntimeCLITests {
                 "--ulimit", "nofile=1024:2048", "--shm-size", "64m",
             ]
             try m.mocker(["run", "-d", "--name", "detached"] + run + ["alpine"])
+            // The containers of `compose create` get what a service can set.
+            let made = m.folder.appendingPathComponent("made.yaml")
+            try """
+                services:
+                  made:
+                    build: .
+                    command: ["true"]
+                    environment: {A: "1"}
+                    volumes: ["/tmp:/host:ro"]
+                    ports: ["127.0.0.1:48081:80"]
+                    working_dir: /w
+                    user: "1"
+                    entrypoint: sh
+                    cpus: 1
+                    mem_limit: 512m
+                    platform: linux/arm64
+                    init: true
+                    cap_add: [NET_ADMIN]
+                    cap_drop: [ALL]
+                    shm_size: 64m
+                """.write(to: made, atomically: true, encoding: .utf8)
+            try m.mocker("compose", "-f", made.path, "up", "--no-start")
             try m.interrupt()
             for arguments in [
                 ["run", "--name", "attached", "alpine"],
@@ -1268,7 +1324,7 @@ struct FakeRuntimeCLITests {
                         continue
                     }
                     if takesValue { index += 1 }
-                } else if verb == "run" || verb == "exec" {
+                } else if ["run", "create", "exec"].contains(verb) {
                     break  // The rest is the image's command.
                 }
             }
@@ -1276,13 +1332,13 @@ struct FakeRuntimeCLITests {
         #expect(problems.isEmpty, "\(Set(problems).sorted().joined(separator: "\n"))")
         // A command above that stops early would leave its calls unchecked.
         let expected: Set = [
-            "run", "exec", "kill", "start", "stop", "delete", "ls", "inspect", "logs", "cp", "build",
+            "run", "create", "exec", "kill", "start", "stop", "delete", "ls", "inspect", "logs", "cp", "build",
             "image prune", "builder delete", "network create", "network ls", "network delete",
             "volume create", "volume ls", "volume delete",
         ]
         #expect(expected.subtracting(seen) == [], "not called: the commands above no longer reach these")
         // The calls with the most flags.
-        for start in ["run --name detached ", "exec -i -t -d ", "build -t x "] {
+        for start in ["run --name detached ", "create --name shop-made-1 ", "exec -i -t -d ", "build -t x "] {
             #expect(calls.contains { $0.hasPrefix(start) }, "\(start)")
         }
     }
