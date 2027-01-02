@@ -30,12 +30,15 @@ import Foundation
 /// `{{ .Dotted.Path }}` field-access and `{{json .Path}}` subset.
 enum GoTemplateError: Error, LocalizedError, CustomStringConvertible {
     case unsupportedAction(String)
+    case unknownField(String, known: [String])
 
     var description: String {
         switch self {
         case .unsupportedAction(let block):
             return "--format: unsupported template action \(block); only field access "
                 + "like {{ .State.Running }} and {{json .}} are supported (no if/range/pipelines/other functions)"
+        case .unknownField(let field, let known):
+            return "--format: unknown field .\(field); known are \(known.map { "." + $0 }.joined(separator: ", "))"
         }
     }
 
@@ -52,10 +55,11 @@ enum GoTemplate {
     ///   - template: A Go template string containing `{{ .Path }}` field tokens.
     ///   - object: The record's JSON, decoded to a dictionary (one element of the
     ///     inspect array).
+    ///   - onlyKnown: refuse a field the record does not have, instead of leaving it empty.
     /// - Returns: The template with every field token replaced by its resolved value.
     /// - Throws: `GoTemplateError.unsupportedAction` if a `{{ … }}` block is not a
     ///   supported field access.
-    static func render(_ template: String, object: [String: Any]) throws -> String {
+    static func render(_ template: String, object: [String: Any], onlyKnown: Bool = false) throws -> String {
         let full = NSRange(template.startIndex..., in: template)
 
         // Single left-to-right pass: copy the literal text between `{{…}}` blocks verbatim
@@ -72,6 +76,9 @@ enum GoTemplate {
             let block = String(template[blockRange])
             let action = try parse(block)
             result += String(template[cursor..<blockRange.lowerBound])
+            if onlyKnown, let field = action.path.first, object[field] == nil {
+                throw GoTemplateError.unknownField(field, known: object.keys.sorted())
+            }
             switch action {
             case .field(let path):
                 result += resolveValue(path: path, in: object)
@@ -87,6 +94,12 @@ enum GoTemplate {
     private enum Action {
         case field([String])
         case json([String])
+
+        var path: [String] {
+            switch self {
+            case .field(let path), .json(let path): path
+            }
+        }
     }
 
     /// Parse one `{{…}}` block into a supported action, or throw if it is neither a

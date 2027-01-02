@@ -41,7 +41,7 @@ struct ContainerListOptions: ParsableArguments {
 
         if latest {
             containers = Array(containers.prefix(1))
-        } else if let last {
+        } else if let last, last >= 0 {
             containers = Array(containers.prefix(last))
         }
 
@@ -52,20 +52,8 @@ struct ContainerListOptions: ParsableArguments {
             return
         }
 
-        if let format {
-            for c in containers {
-                var output = format
-                output = output.replacingOccurrences(of: "{{.ID}}", with: c.id)
-                output = output.replacingOccurrences(of: "{{.Image}}", with: c.image)
-                output = output.replacingOccurrences(of: "{{.Command}}", with: c.command)
-                output = output.replacingOccurrences(of: "{{.CreatedAt}}", with: c.createdAgo)
-                output = output.replacingOccurrences(of: "{{.Status}}", with: c.status)
-                output = output.replacingOccurrences(of: "{{.Ports}}", with: c.ports.map(\.description).joined(separator: ", "))
-                output = output.replacingOccurrences(of: "{{.Names}}", with: c.name)
-                output = output.replacingOccurrences(of: "{{.State}}", with: c.state.displayString)
-                output = output.replacingOccurrences(of: "{{.Labels}}", with: c.labels.map { "\($0.key)=\($0.value)" }.joined(separator: ","))
-                print(output)
-            }
+        if let format, format != "table" {
+            for line in try formatted(containers, format) { print(line) }
             return
         }
 
@@ -84,28 +72,39 @@ struct ContainerListOptions: ParsableArguments {
         TableFormatter.print(headers: headers, rows: rows)
     }
 
+    func formatted(_ containers: [ContainerInfo], _ format: String) throws -> [String] {
+        try ListFormat.lines(format, records: containers.map { c in
+            [
+                "ID": c.id, "Image": c.image, "Command": c.command, "CreatedAt": c.createdAgo,
+                "RunningFor": c.createdAgo, "Status": c.status, "State": c.state.displayString, "Names": c.name,
+                "Ports": c.ports.map(\.description).joined(separator: ", "),
+                "Labels": c.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+            ]
+        }, headings: [
+            "ID": "Container ID", "Image": "Image", "Command": "Command", "CreatedAt": "Created At",
+            "RunningFor": "Created", "Status": "Status", "State": "State", "Names": "Names",
+            "Ports": "Ports", "Labels": "Labels",
+        ])
+    }
+
     /// Apply Docker-style `--filter` predicates. Pure; safe to unit-test.
     /// - Parameter images: the local images, which `ancestor=` resolves both sides against.
     func filtered(_ containers: [ContainerInfo], images: [ImageInfo] = []) throws -> [ContainerInfo] {
         var containers = containers
-        for f in try ListFilter.parse(filter, supported: ["name", "status", "id", "label", "ancestor"]) {
-            let value = f.value
-            switch f.key {
+        for (key, values) in try ListFilter.grouped(filter, supported: ["name", "status", "id", "label", "ancestor"]) {
+            switch key {
             case "name":
-                containers = containers.filter { $0.name.contains(value) }
+                containers = containers.filter { c in values.contains { ListFilter.name(c.name, matches: $0) } }
             case "status":
-                containers = containers.filter { $0.state.rawValue == value }
+                containers = containers.filter { values.contains($0.state.rawValue) }
             case "id":
-                containers = containers.filter { $0.id.hasPrefix(value) }
+                containers = containers.filter { c in values.contains { c.id.hasPrefix($0) } }
             case "label":
-                let labelParts = value.split(separator: "=", maxSplits: 1)
-                if labelParts.count == 2 {
-                    containers = containers.filter { $0.labels[String(labelParts[0])] == String(labelParts[1]) }
-                } else {
-                    containers = containers.filter { $0.labels[value] != nil }
-                }
+                containers = containers.filter { c in values.allSatisfy { ListFilter.labels(c.labels, match: $0) } }
             case "ancestor":
-                containers = containers.filter { ImageManager.isAncestor(value, of: $0.image, in: images) }
+                containers = containers.filter { c in
+                    values.contains { ImageManager.isAncestor($0, of: c.image, in: images) }
+                }
             default:
                 break  // unreachable: `parse` rejected every other key
             }
