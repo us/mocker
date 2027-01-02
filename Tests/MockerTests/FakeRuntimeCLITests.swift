@@ -669,6 +669,16 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("run refuses a memory size it cannot read")
+    func invalidMemory() async throws {
+        try await machine { m in
+            let run = try m.mocker("run", "-d", "-m", "lots", "alpine")
+            #expect(run.code != 0)
+            #expect(run.err.contains("invalid memory size: lots"))
+            #expect(try await m.recorded() == [])
+        }
+    }
+
     @Test("compose stop says which ones stopped")
     func composeStop() async throws {
         try await machine { m in

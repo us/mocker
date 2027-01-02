@@ -948,6 +948,8 @@ public actor ComposeOrchestrator {
         try composeFile.validateVolumes()
         for service in composeFile.services.values.sorted(by: { $0.name < $1.name }) {
             _ = try service.ports.map { try PortMapping.parse($0) }
+            // Here too: `up` and `restart` must not remove a container they cannot create again.
+            try ContainerEngine.checkMemory(service.memLimit)
             let binds = try resolveVolumeMounts(
                 service.volumes, projectDir: projectDir, namedVolumeSources: [:]
             ).map(\.source).filter { !$0.isEmpty }

@@ -86,6 +86,7 @@ public actor ContainerEngine {
 
     /// The name a new container gets, or an error when our store already has one by that name.
     private func claimName(_ containerConfig: ContainerConfig) async throws -> String {
+        try Self.checkMemory(containerConfig.memory)
         // One the runtime has but we do not (made outside mocker): recording it would let
         // `mocker rm` delete someone else's container.
         func runtimeHas(_ name: String) async -> Bool {
@@ -231,36 +232,20 @@ public actor ContainerEngine {
         return count >= 1 ? String(count) : nil
     }
 
-    /// Normalize a Docker-style memory value (e.g. `512m`, `3g`, `1.5G`, plain bytes)
-    /// into the form Apple's `container` CLI accepts for `-m/--memory`: an integer
-    /// amount with an optional uppercase `K`/`M`/`G`/`T`/`P` suffix (1 MiByte
-    /// granularity). Apple's parser only documents the uppercase suffixes, so a
-    /// lowercase Docker-style value (which mocker's own `--help` text advertises,
-    /// e.g. "512m, 1g") risked being silently rejected/ignored by the underlying
-    /// runtime, defaulting the VM back to its built-in 1 GiB size. See #62.
-    /// Returns `nil` (dropping the flag) only for genuinely unparsable input.
+    /// A memory size as Docker takes it (`512m`, `512MB`, `1GiB`, `512b`, plain bytes) in the
+    /// form Apple's `-m/--memory` documents: a number with an optional `K`/`M`/`G`/`T`/`P`.
+    /// `nil` for anything Docker refuses too, and for an empty value.
     static func sanitizeMemory(_ value: String) -> String? {
-        let trimmed = value.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { return nil }
+        let pattern = #/(\d+(?:\.\d+)?|\.\d+) ?(?:([kKmMgGtTpP])(?:[iI]?[bB])?|[bB])?/#
+        guard let match = value.trimmingCharacters(in: .whitespaces).wholeMatch(of: pattern) else { return nil }
+        return String(match.1) + (match.2?.uppercased() ?? "")
+    }
 
-        let suffixes: Set<Character> = ["b", "B", "k", "K", "m", "M", "g", "G", "t", "T", "p", "P"]
-        guard let last = trimmed.last else { return nil }
-
-        if suffixes.contains(last) {
-            let numberPart = trimmed.dropLast()
-            guard !numberPart.isEmpty, Double(numberPart) != nil else { return nil }
-            // Docker allows a trailing "b" (bytes) which Apple's CLI doesn't document;
-            // drop it since bytes are the implicit unit when no suffix is given.
-            let upper = last.uppercased()
-            if upper == "B" {
-                return String(numberPart)
-            }
-            return "\(numberPart)\(upper)"
-        }
-
-        // No suffix: must be a plain byte count.
-        guard Double(trimmed) != nil else { return nil }
-        return trimmed
+    /// An empty value is no limit; one that cannot be read must not become the default in silence.
+    static func checkMemory(_ value: String?) throws {
+        guard let value, !value.trimmingCharacters(in: .whitespaces).isEmpty, sanitizeMemory(value) == nil
+        else { return }
+        throw MockerError.operationFailed("invalid memory size: \(value)")
     }
 
     // MARK: - List
