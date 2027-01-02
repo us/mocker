@@ -4,7 +4,7 @@ import Foundation
 
 struct Wait: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "Block until one or more containers stop, then print their exit codes"
+        abstract: "Block until one or more containers stop (the runtime gives no exit code)"
     )
 
     @Argument(help: "Container name or ID")
@@ -14,17 +14,14 @@ struct Wait: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        for identifier in containers {
+        try await forEachName(containers) { identifier in
             // Poll until the container is no longer running
-            while true {
-                let container = try await engine.inspect(identifier)
-                if container.state != .running {
-                    // Docker outputs just the exit code
-                    print("0")
-                    break
-                }
+            while try await engine.inspect(identifier).state == .running {
                 try await Task.sleep(nanoseconds: 500_000_000) // 0.5s
             }
+            // Docker prints the exit code here. `container inspect` has none, and a made up 0
+            // would tell a script that a failed job passed.
+            throw MockerError.operationFailed("\(identifier) has stopped, but the runtime gives no exit code")
         }
     }
 }

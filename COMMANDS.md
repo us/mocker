@@ -227,7 +227,7 @@ mocker kill [OPTIONS] CONTAINER [CONTAINER...]
 
 ### `mocker wait`
 
-Block until one or more containers stop, then print their exit codes.
+Block until one or more containers stop. Apple's runtime keeps no exit code, so mocker says so on stderr and exits 1.
 
 ```
 mocker wait CONTAINER [CONTAINER...]
