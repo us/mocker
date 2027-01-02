@@ -207,6 +207,18 @@ struct ContainerEngineTests {
         #expect(ContainerEngine.sanitizeMemory("1073741824") == "1073741824")
     }
 
+    @Test("sanitizeMemory takes the two and three letter units Docker takes")
+    func sanitizeMemoryLongUnits() {
+        #expect(ContainerEngine.sanitizeMemory("512mb") == "512M")
+        #expect(ContainerEngine.sanitizeMemory("512MB") == "512M")
+        #expect(ContainerEngine.sanitizeMemory("1gb") == "1G")
+        #expect(ContainerEngine.sanitizeMemory("1.5 GiB") == "1.5G")
+        #expect(ContainerEngine.sanitizeMemory("512b") == "512")
+        for refused in ["512mbb", "1e3", "-1", "512i", "5x", "nan"] {
+            #expect(ContainerEngine.sanitizeMemory(refused) == nil, "\(refused)")
+        }
+    }
+
     @Test("sanitizeMemory returns nil for invalid input")
     func sanitizeMemoryInvalid() {
         #expect(ContainerEngine.sanitizeMemory("abc") == nil)
