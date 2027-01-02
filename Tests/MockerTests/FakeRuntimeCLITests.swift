@@ -657,6 +657,18 @@ struct FakeRuntimeCLITests {
         }
     }
 
+    @Test("wait prints no exit code it does not have, and goes on with the other names")
+    func wait() async throws {
+        try await machine { m in
+            try await m.add("job", running: false)
+            let waited = try m.mocker("wait", "nobody", "job")
+            #expect(waited.code == 1)
+            #expect(waited.out.isEmpty)
+            #expect(waited.err.contains("nobody"))
+            #expect(waited.err.contains("job has stopped, but the runtime gives no exit code"))
+        }
+    }
+
     @Test("compose stop says which ones stopped")
     func composeStop() async throws {
         try await machine { m in
