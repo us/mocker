@@ -1531,7 +1531,7 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
     /// Must be applied to the entire scalar: quoting only the tail of `KEY=value` still
     /// leaves the `#` outside the quotes and the rest of the line commented out.
     static func yamlScalar(_ value: String) -> String {
-        let needsQuoting = value.contains("#") || value.contains(":") || value.contains("\n")
+        let needsQuoting = value.contains("#") || value.contains(":") || hasControl(value)
             || value != value.trimmingCharacters(in: .whitespaces)
             // A number (`3.10` would come back as 3.1), or a sign YAML gives a meaning.
             || value.first.map { !$0.isLetter && $0 != "/" } ?? true
@@ -1541,11 +1541,28 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
 
     /// For text that may look like a number, a bool or a list when it is bare.
     private static func quoted(_ value: String) -> String {
-        let escaped = value
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-            .replacingOccurrences(of: "\n", with: "\\n")
-        return "\"\(escaped)\""
+        let escaped = value.unicodeScalars.map { scalar -> String in
+            switch scalar {
+            case "\\": return "\\\\"
+            case "\"": return "\\\""
+            case "\n": return "\\n"
+            default: return isControl(scalar) ? String(format: "\\u%04X", scalar.value) : String(scalar)
+            }
+        }
+        return "\"\(escaped.joined())\""
+    }
+
+    /// As it is, unless it would reach the terminal as a control sequence or break the line.
+    private static func plain(_ value: String) -> String {
+        hasControl(value) ? quoted(value) : value
+    }
+
+    private static func hasControl(_ value: String) -> Bool {
+        value.unicodeScalars.contains(where: isControl)
+    }
+
+    private static func isControl(_ scalar: Unicode.Scalar) -> Bool {
+        [.control, .lineSeparator, .paragraphSeparator].contains(scalar.properties.generalCategory)
     }
 
     static func renderConfig(composeFile: ComposeFile, projectName: String) -> String {
@@ -1555,25 +1572,25 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
         lines.append("name: \(yamlScalar(projectName))")
         lines.append("services:")
         for (name, svc) in composeFile.services.sorted(by: { $0.key < $1.key }) {
-            lines.append("  \(name):")
-            if let image = svc.image { lines.append("    image: \(image)") }
+            lines.append("  \(plain(name)):")
+            if let image = svc.image { lines.append("    image: \(plain(image))") }
             if let build = svc.build {
                 // Rendered as the Compose long form; interpolating the struct printed
                 // Swift's own description (`ComposeBuild(context: "...", ...)`).
                 lines.append("    build:")
-                lines.append("      context: \(build.context)")
-                if let dockerfile = build.dockerfile { lines.append("      dockerfile: \(dockerfile)") }
-                if let target = build.target { lines.append("      target: \(target)") }
+                lines.append("      context: \(plain(build.context))")
+                if let dockerfile = build.dockerfile { lines.append("      dockerfile: \(plain(dockerfile))") }
+                if let target = build.target { lines.append("      target: \(plain(target))") }
                 if !build.args.isEmpty {
                     lines.append("      args:")
                     build.args.sorted { $0.key < $1.key }.forEach {
-                        lines.append("        \($0.key): \(yamlScalar($0.value))")
+                        lines.append("        \(plain($0.key)): \(yamlScalar($0.value))")
                     }
                 }
             }
             if !svc.ports.isEmpty {
                 lines.append("    ports:")
-                svc.ports.forEach { lines.append("      - \($0)") }
+                svc.ports.forEach { lines.append("      - \(plain($0))") }
             }
             if !svc.environment.isEmpty {
                 lines.append("    environment:")
@@ -1620,13 +1637,13 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
                 if hasLimits {
                     lines.append("        limits:")
                     if let cpus = svc.cpus { lines.append("          cpus: \"\(cpus)\"") }
-                    if let mem = svc.memLimit { lines.append("          memory: \(mem)") }
+                    if let mem = svc.memLimit { lines.append("          memory: \(plain(mem))") }
                     if let pids = svc.pidsLimit { lines.append("          pids: \(pids)") }
                 }
                 if hasReservations {
                     lines.append("        reservations:")
                     if let cpus = svc.cpusReservation { lines.append("          cpus: \"\(cpus)\"") }
-                    if let mem = svc.memReservation { lines.append("          memory: \(mem)") }
+                    if let mem = svc.memReservation { lines.append("          memory: \(plain(mem))") }
                 }
             }
         }
@@ -1634,7 +1651,7 @@ struct ComposeConfig: AsyncParsableCommand, IgnoresOptions {
             guard !entries.isEmpty else { return }
             lines.append("\(key):")
             for entry in entries.sorted(by: { $0.name < $1.name }) {
-                lines.append("  \(entry.name):")
+                lines.append("  \(plain(entry.name)):")
                 if let driver = entry.driver { lines.append("    driver: \(quoted(driver))") }
                 if entry.external { lines.append("    external: true") }
                 if let name = entry.customName { lines.append("    name: \(quoted(name))") }
