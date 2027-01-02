@@ -328,14 +328,15 @@ public actor ContainerEngine {
         if let timeout { arguments += ["-t", String(timeout)] }
         if let signal { arguments += ["-s", signal] }
         arguments += names
-        let stoppedAll = (try? await runCLI(arguments))?.1 == 0
+        let (output, status) = (try? await runCLI(arguments)) ?? ("", 1)
+        let stoppedAll = status == 0
         // One failure fails the whole command: the running set tells which ones did stop.
         let stillLive = stoppedAll ? [] : await self.liveIDs()
 
         for (identifier, container) in running {
             guard let stillLive, !stillLive.contains(container.name), !stillLive.contains(container.id) else {
                 results[identifier] = .failure(
-                    MockerError.operationFailed("failed to stop container \(container.name)"))
+                    Self.runtimeError(output, fallback: "failed to stop container \(container.name)"))
                 continue
             }
             await portProxy.stop(containerID: container.id)

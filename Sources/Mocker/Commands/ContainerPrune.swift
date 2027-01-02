@@ -34,9 +34,11 @@ struct ContainerPrune: AsyncParsableCommand {
     /// Remove the stopped containers and list them, for `system prune` too.
     static func prune(_ engine: ContainerEngine) async throws {
         var deleted: [String] = []
-        for container in try await engine.list(all: true) where !container.state.isActive {
-            deleted.append(try await engine.remove(container.id).name)
+        let stopped = try await engine.list(all: true).filter { !$0.state.isActive }
+        // Listed also when one of them fails.
+        defer { SystemPrune.report("Deleted Containers:", deleted) }
+        try await forEachName(stopped.map(\.id)) { id in
+            deleted.append(try await engine.remove(id).name)
         }
-        SystemPrune.report("Deleted Containers:", deleted)
     }
 }
