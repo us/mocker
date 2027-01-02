@@ -22,7 +22,7 @@ struct FakeRuntimeCLITests {
         }
 
         init() throws {
-            for dir in [live, folder] {
+            for dir in [live, all, folder] {
                 try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             }
             let network = #"{"id":"shop-with-a-long-name_default","config":{"mode":"nat"}}"#
@@ -32,7 +32,14 @@ struct FakeRuntimeCLITests {
                 cd '\(live.path)'
                 echo "$*" >> ../calls
                 case "$1" in
-                  ls) echo ID; ls ;;
+                  logs|kill|delete) [ -e ../refuse ] && { echo "Error: runtime says no to $1" >&2; exit 1; } ;;
+                esac
+                case "$1" in
+                  ls) if [ "$2" = --all ]; then
+                        sep=; printf '['
+                        for name in $(ls ../all); do printf '%s{"id":"%s",%s}' "$sep" "$name" "$(cat "../all/$name")"; sep=,; done
+                        printf ']'
+                      else echo ID; ls; fi ;;
                   inspect) [ -e ../foreign ] ;;
                   logs) printf 'one\\n\\nthree\\n' ;;
                   network)
@@ -50,17 +57,33 @@ struct FakeRuntimeCLITests {
                       echo '[\(volumes)'"$(cat ../volumes 2>/dev/null)]"
                     fi ;;
                   start) [ -e ../broken-start ] && { echo 'Error: no such kernel' >&2; exit 1; }; touch "./$2" ;;
-                  stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
+                  stop) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
+                  delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name" "../all/$name"; done ;;
+                  kill) [ "$3" != KILL ] || rm -f "./$4" ;;
                   images) echo 'NAME TAG DIGEST'; [ -e ../image ] && echo "shop-web latest $(cat ../image)" ;;
                   build) echo built; [ ! -e ../broken-build ] ;;
                   run)
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
-                    touch "./$3"; echo "$3" ;;
+                    touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
                   *) exit 1 ;;
                 esac
                 """.write(to: root.appendingPathComponent("container"), atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o755], ofItemAtPath: root.appendingPathComponent("container").path)
+        }
+
+        /// The runtime refuses every `logs`, `kill` and `delete` from now on.
+        func refuse() throws { try Data().write(to: root.appendingPathComponent("refuse")) }
+
+        /// A container the runtime has: running, or stopped but not yet deleted.
+        private var all: URL { root.appendingPathComponent("all") }
+
+        /// A directory volume, and a stopped container of the runtime that mounts it.
+        func mountVolume(_ volume: String, into name: String) throws {
+            let data = root.appendingPathComponent(".mocker/volumes/\(volume)/_data")
+            try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+            try "\"configuration\":{\"mounts\":[{\"source\":\"\(data.path)\"}]}"
+                .write(to: all.appendingPathComponent(name), atomically: true, encoding: .utf8)
         }
 
         /// Every name a new container could get is taken in the runtime, by one mocker did not make.
@@ -74,6 +97,7 @@ struct FakeRuntimeCLITests {
                 id: name, name: name, image: "alpine", state: running ? .running : .exited, status: "", created: .now,
                 ports: port.map { [try PortMapping.parse($0)] } ?? [],
                 labels: (labels ?? [:]).merging(extra) { _, new in new }, networkAddress: address))
+            try #""configuration":{}"#.write(to: all.appendingPathComponent(name), atomically: true, encoding: .utf8)
             if running { try Data().write(to: live.appendingPathComponent(name)) }
         }
 
@@ -83,6 +107,11 @@ struct FakeRuntimeCLITests {
 
         func dockerfile() throws {
             try "FROM alpine\n".write(to: folder.appendingPathComponent("Dockerfile"), atomically: true, encoding: .utf8)
+        }
+
+        /// The runtime loses a container behind mocker's back.
+        func forget(_ name: String) throws {
+            try FileManager.default.removeItem(at: all.appendingPathComponent(name))
         }
 
         var running: Set<String> {
@@ -581,6 +610,50 @@ struct FakeRuntimeCLITests {
             #expect(try m.calls.contains { $0.hasPrefix("build ") })
             #expect(try oneOffCall(m).last == "shop-web:latest")
             #expect(!run.out.contains("built") && run.err.contains("built"), "\(run.out)")
+        }
+    }
+
+    @Test("kill sends the signal it is given; a container that survives it stays running")
+    func kill() async throws {
+        try await machine { m in
+            try await m.add("web")
+            try await m.add("db")
+            let hup = try m.mocker("kill", "-s", "HUP", "nobody", "web")
+            #expect(hup.code == 1)
+            #expect(hup.out == "web\n")
+            #expect(try m.running == ["web", "db"])
+            #expect(try m.calls.contains("kill -s HUP web"))
+            #expect(try m.mocker("ps", "-q").out.split(separator: "\n").count == 2)
+
+            #expect(try m.mocker("kill", "web").code == 0)
+            #expect(try m.running == ["db"])
+            #expect(try m.calls.contains("kill -s KILL web"))
+        }
+    }
+
+    @Test("compose kill passes the signal on")
+    func composeKill() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {image: web}\n")
+            try await m.add("shop-web-1", service: "web")
+            #expect(try m.mocker("compose", "kill", "-s", "HUP").out == "shop-web-1\n")
+            #expect(try m.running == ["shop-web-1"])
+            #expect(try m.calls.contains("kill -s HUP shop-web-1"))
+        }
+    }
+
+    @Test("stop and restart hand their time and signal to the runtime, and none when not given")
+    func stopOptions() async throws {
+        try await machine { m in
+            try await m.add("web")
+            try m.mocker("stop", "-t", "30", "-s", "INT", "web")
+            #expect(try m.calls.contains("stop -t 30 -s INT web"))
+            try await m.add("web")
+            try m.mocker("restart", "-t", "7", "-s", "HUP", "web")
+            #expect(try m.calls.contains("stop -t 7 -s HUP web"))
+            try await m.add("db")
+            try m.mocker("stop", "db")
+            #expect(try m.calls.contains("stop db"))
         }
     }
 

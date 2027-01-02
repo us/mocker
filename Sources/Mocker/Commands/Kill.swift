@@ -16,9 +16,8 @@ struct Kill: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        for identifier in containers {
-            // kill is essentially a forceful stop
-            _ = try await engine.stop(identifier)
+        try await forEachName(containers) { identifier in
+            try await engine.kill(identifier, signal: signal)
             print(identifier)
         }
     }

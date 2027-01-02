@@ -10,7 +10,7 @@ struct Restart: AsyncParsableCommand {
     var containers: [String]
 
     @Option(name: .shortAndLong, help: "Seconds to wait before killing the container")
-    var timeout: Int = 10
+    var timeout: Int?
 
     @Option(name: .shortAndLong, help: "Signal to send to the container")
     var signal: String?
@@ -22,7 +22,7 @@ struct Restart: AsyncParsableCommand {
         for identifier in containers {
             // Like Docker, restarting a stopped container just starts it.
             do {
-                _ = try await engine.stop(identifier)
+                _ = try await engine.stop(identifier, timeout: timeout, signal: signal)
             } catch MockerError.containerNotRunning {}
             _ = try await engine.start(identifier)
             print(identifier)

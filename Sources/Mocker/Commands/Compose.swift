@@ -619,7 +619,7 @@ struct ComposeKill: AsyncParsableCommand {
     var removeOrphans = false
 
     @Option(name: .shortAndLong, help: "SIGNAL to send to the container")
-    var signal: String?
+    var signal: String = "KILL"
 
     func run() async throws {
         let (composeFile, project, projectDir) = try options.loadCompose(targets: service.map { [$0] } ?? [])
@@ -648,8 +648,10 @@ struct ComposeKill: AsyncParsableCommand {
 
         let containers = try await orchestrator.ps(actingOn: composeFile)
         let targets = service.map { s in containers.filter { ComposeOrchestrator.belongs($0, to: s, projectName: project) } } ?? containers
-        _ = await engine.stop(targets.map(\.id))
-        for c in targets { print(c.name) }
+        try await forEachName(targets.filter { $0.state == .running }.map(\.name)) { name in
+            try await engine.kill(name, signal: signal)
+            print(name)
+        }
     }
 }
 
