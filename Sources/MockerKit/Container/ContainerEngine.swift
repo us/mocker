@@ -396,7 +396,10 @@ public actor ContainerEngine {
 
     public func logs(_ identifier: String, tail: Int? = nil) async throws -> [String] {
         let container = try await resolve(identifier)
-        let (output, _) = try await runCLI(["logs", container.name])
+        let (output, status) = try await runCLI(["logs", container.name])
+        guard status == 0 else {
+            throw Self.runtimeError(output, fallback: "failed to read the logs of \(container.name)")
+        }
         let lines = Self.logLines(output)
         return tail.map { Array(lines.suffix($0)) } ?? lines
     }
@@ -420,8 +423,14 @@ public actor ContainerEngine {
         while true {
             // Read the state before the log, so what was written just before an exit is not missed.
             let running = await isRunning(container)
-            // A `--rm` container is gone from the runtime once it has exited, log and all.
-            guard let lines = running ? try await logs(container.name) : try? await logs(container.name) else { return }
+            let lines: [String]
+            do {
+                lines = try await logs(container.name)
+            } catch {
+                // A `--rm` container is gone from the runtime once it has exited, log and all.
+                if await exists(container.name) == false { return }
+                throw error
+            }
             for line in lines.dropFirst(printed) { print(line) }
             fflush(stdout)
             printed = lines.count
@@ -913,8 +922,8 @@ public actor ContainerEngine {
         }
         let out = String(data: await outTask.value, encoding: .utf8) ?? ""
         let err = String(data: await errTask.value, encoding: .utf8) ?? ""
-        let combined = out.isEmpty ? err : out
-        return (combined, status)
+        // stderr stands in only for a failure: after a success it holds warnings, not output.
+        return (out.isEmpty && status != 0 ? err : out, status)
     }
 
     /// A name nobody has yet: of the 100 pairs one is soon taken, and the run would fail.
