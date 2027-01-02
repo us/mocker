@@ -197,7 +197,7 @@ mocker stop [OPTIONS] CONTAINER [CONTAINER...]
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--timeout` | `-t` | Seconds to wait before killing (default: 10) |
+| `--timeout` | `-t` | Seconds to wait before killing (default: the runtime's) |
 | `--signal` | `-s` | Signal to send to the container |
 
 ### `mocker restart`
@@ -210,7 +210,7 @@ mocker restart [OPTIONS] CONTAINER [CONTAINER...]
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--timeout` | `-t` | Seconds to wait before killing (default: 10) |
+| `--timeout` | `-t` | Seconds to wait before killing (default: the runtime's) |
 | `--signal` | `-s` | Signal to send to the container |
 
 ### `mocker kill`

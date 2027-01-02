@@ -10,7 +10,7 @@ struct Stop: AsyncParsableCommand {
     var containers: [String]
 
     @Option(name: .shortAndLong, help: "Seconds to wait before killing the container")
-    var timeout: Int = 10
+    var timeout: Int?
 
     @Option(name: .shortAndLong, help: "Signal to send to the container")
     var signal: String?
@@ -19,7 +19,7 @@ struct Stop: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        let results = await engine.stop(containers)
+        let results = await engine.stop(containers, timeout: timeout, signal: signal)
         try await forEachName(containers) { identifier in
             // A container that has already stopped is what was asked for.
             do { _ = try results[identifier]?.get() } catch MockerError.containerNotRunning {}

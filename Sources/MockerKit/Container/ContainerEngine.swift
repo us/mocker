@@ -309,8 +309,8 @@ public actor ContainerEngine {
     /// - Parameter timeout: seconds to wait for the container to exit before it is
     ///   killed. `compose stop`/`down` pass their `--timeout` here; it used to be parsed
     ///   and dropped, leaving every teardown on the runtime's own default.
-    public func stop(_ identifier: String, timeout: Int? = nil) async throws -> ContainerInfo {
-        guard let result = await stop([identifier], timeout: timeout)[identifier] else {
+    public func stop(_ identifier: String, timeout: Int? = nil, signal: String? = nil) async throws -> ContainerInfo {
+        guard let result = await stop([identifier], timeout: timeout, signal: signal)[identifier] else {
             throw MockerError.containerNotFound(identifier)
         }
         return try result.get()
@@ -321,7 +321,7 @@ public actor ContainerEngine {
     /// takes all the names and waits for them together.
     /// - Returns: the outcome of each identifier; one that fails does not keep the others from stopping.
     public func stop(
-        _ identifiers: [String], timeout: Int? = nil
+        _ identifiers: [String], timeout: Int? = nil, signal: String? = nil
     ) async -> [String: Result<ContainerInfo, any Error>] {
         var results: [String: Result<ContainerInfo, any Error>] = [:]
         var running: [(identifier: String, container: ContainerInfo)] = []
@@ -341,6 +341,7 @@ public actor ContainerEngine {
         for (_, container) in running where !names.contains(container.name) { names.append(container.name) }
         var arguments = ["stop"]
         if let timeout { arguments += ["-t", String(timeout)] }
+        if let signal { arguments += ["-s", signal] }
         arguments += names
         let stoppedAll = (try? await runCLI(arguments))?.1 == 0
         // One failure fails the whole command: the running set tells which ones did stop.
@@ -364,6 +365,22 @@ public actor ContainerEngine {
             }
         }
         return results
+    }
+
+    // MARK: - Kill
+
+    /// Send `signal` with the runtime's own `kill`. The container may well survive it, so it
+    /// is only recorded as stopped once the runtime no longer lists it as running.
+    public func kill(_ identifier: String, signal: String = "KILL") async throws {
+        let container = try await resolve(identifier)
+        guard container.state == .running else { throw MockerError.containerNotRunning(identifier) }
+        let (output, status) = try await runCLI(["kill", "-s", signal, container.name])
+        guard status == 0 else {
+            throw Self.runtimeError(output, fallback: "failed to kill container \(container.name)")
+        }
+        guard let live = await liveIDs(), !live.contains(container.name), !live.contains(container.id) else { return }
+        await portProxy.stop(containerID: container.id)
+        _ = try await reconcile(container, liveIDs: live)
     }
 
     // MARK: - Remove
@@ -704,9 +721,7 @@ public actor ContainerEngine {
         let (output, exitCode) = try await runCLI(["cp", source, destination])
         guard exitCode == 0 else {
             // The CLI's own "Error: " lead-in would otherwise be printed twice.
-            var message = output.trimmingCharacters(in: .whitespacesAndNewlines)
-            if message.hasPrefix("Error: ") { message.removeFirst("Error: ".count) }
-            throw MockerError.operationFailed(message.isEmpty ? "container cp failed with exit code \(exitCode)" : message)
+            throw Self.runtimeError(output, fallback: "container cp failed with exit code \(exitCode)")
         }
     }
 
@@ -784,6 +799,21 @@ public actor ContainerEngine {
     }
 
     // MARK: - Private Helpers
+
+    private static func runtimeError(_ output: String, fallback: String) -> MockerError {
+        // The CLI's own "Error: " lead-in would otherwise be printed twice.
+        var message = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        if message.hasPrefix("Error: ") { message.removeFirst("Error: ".count) }
+        return .operationFailed(message.isEmpty ? fallback : message)
+    }
+
+    /// Whether the runtime has this container, running or not; `nil` when it could not be asked.
+    private func exists(_ name: String) async -> Bool? {
+        guard let (output, status) = try? await runCLI(["ls", "--all", "--format", "json"]), status == 0,
+              let entries = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [[String: Any]]
+        else { return nil }
+        return entries.contains { $0["id"] as? String == name }
+    }
 
     /// The stored state only records what mocker last did, so it goes stale when the
     /// runtime restarts or a container exits on its own. Every command resolves through
