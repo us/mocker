@@ -67,9 +67,11 @@ struct FakeRuntimeCLITests {
                   kill) [ "$3" != KILL ] || rm -f "./$4" ;;
                   build) echo built; [ ! -e ../broken-build ] ;;
                   run)
+                    [ -e ../interrupt ] && { kill -INT $PPID; sleep 1; }
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
                     touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
-                  *) exit 1 ;;
+                  exec) [ "$6" != tee ] || cat >/dev/null; [ -e ../lenient ] ;;
+                  *) [ -e ../lenient ] ;;
                 esac
                 """.write(to: root.appendingPathComponent("container"), atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes(
@@ -152,6 +154,12 @@ struct FakeRuntimeCLITests {
         /// The runtime refuses to stop or delete.
         func jam() throws { try Data().write(to: root.appendingPathComponent("stuck")) }
 
+        /// What the runtime would else refuse succeeds, so that a command goes on to its next call.
+        func allow() throws { try Data().write(to: root.appendingPathComponent("lenient")) }
+
+        /// `run` is interrupted, as by Ctrl-C.
+        func interrupt() throws { try Data().write(to: root.appendingPathComponent("interrupt")) }
+
         /// The runtime was called with these, in order.
         var calls: [String] {
             get throws {
@@ -175,6 +183,7 @@ struct FakeRuntimeCLITests {
             let process = Process()
             process.executableURL = Bundle(for: Anchor.self).bundleURL.deletingLastPathComponent().appendingPathComponent("mocker")
             process.arguments = arguments
+            process.standardInput = FileHandle.nullDevice
             process.currentDirectoryURL = folder
             process.environment = [
                 "PATH": "/usr/bin:/bin", "HOME": root.path, "CFFIXED_USER_HOME": root.path,
@@ -933,5 +942,126 @@ struct FakeRuntimeCLITests {
             #expect(stop.code != 0)
             #expect(stop.err.contains("invalid signal BOGUS"), "\(stop.err)")
         }
+    }
+
+    /// The stand-in takes any argument, so only Apple's own CLI can tell that one does not exist.
+    /// CI names a released one in MOCKER_CHECK_CLI. A new verb or option is checked once a
+    /// command below passes it.
+    @Test("Apple's CLI has every verb and flag mocker passes to it",
+          .enabled(if: ProcessInfo.processInfo.environment["MOCKER_CHECK_CLI"] != nil))
+    func appleCLI() async throws {
+        let cli = try #require(ProcessInfo.processInfo.environment["MOCKER_CHECK_CLI"])
+        var calls: [String] = []
+        try await machine { m in
+            try m.allow()
+            try m.dockerfile()
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web}\n  job: {image: job}\n")
+            try await m.add("shop-job-1", service: "job", running: false)
+            try await m.add("shop-db-1", service: "db", address: "10.0.0.2")
+            try await m.add("shop-web-1", service: "web", address: "10.0.0.3")
+            try await m.add("old", running: false)
+            try await m.add("gone")
+
+            let run = [
+                "-e", "A=1", "-v", "/tmp:/host:ro", "-p", "127.0.0.1:48080:80", "-w", "/w", "--user", "1",
+                "--entrypoint", "sh", "--dns", "1.1.1.1", "--dns-search", "local", "--dns-option", "debug",
+                "-l", "k=v", "--cidfile", m.folder.appendingPathComponent("cid").path, "-i", "-t",
+                "--cpus", "1", "-m", "512m", "--tmpfs", "/t", "--rm", "--platform", "linux/arm64",
+                "--virtualization", "--network", "net", "--kernel", "/kernel", "--add-host", "a:10.0.0.9",
+            ]
+            try m.mocker(["run", "-d", "--name", "detached"] + run + ["alpine"])
+            try m.interrupt()
+            for arguments in [
+                ["run", "--name", "attached", "alpine"],
+                ["compose", "start"],
+                ["exec", "-i", "-t", "-d", "-e", "A=1", "--env-file", "/env", "-u", "1", "-w", "/w", "shop-web-1", "true"],
+                ["top", "shop-web-1"], ["diff", "shop-web-1"], ["stats", "--no-stream", "shop-web-1"],
+                ["logs", "shop-web-1"], ["cp", "shop-web-1:/a", "/tmp/a"],
+                ["start", "old"], ["stop", "-t", "1", "shop-web-1"], ["rm", "-f", "gone"],
+                ["build", "-t", "x", "-f", "Dockerfile", "--no-cache", "--build-arg", "A=1", "--platform",
+                 "linux/arm64", "--target", "t", "--label", "k=v", "-q", "--progress", "plain", "-o",
+                 "type=docker", "--builder", "b", "."],
+                ["network", "create", "--subnet", "10.1.0.0/24", "net"], ["network", "rm", "net"],
+                ["volume", "create", "--label", "k=v", "new"], ["volume", "rm", "data"],
+                ["image", "prune", "-f"], ["builder", "prune", "-f"],
+            ] {
+                try m.mocker(arguments)
+            }
+            calls = try m.calls
+        }
+
+        var help: [String: [String: Bool]] = [:]
+        var problems: [String] = []
+        var seen: Set<String> = []
+        for call in calls {
+            let words = call.split(separator: " ").map(String.init)
+            var index = ["image", "network", "volume", "builder"].contains(words[0]) ? 2 : 1
+            let verb = words.prefix(index).joined(separator: " ")
+            seen.insert(verb)
+            if help[verb] == nil { help[verb] = try Self.flags(of: Array(words.prefix(index)), cli: cli) }
+            guard let flags = help[verb], !flags.isEmpty else {
+                problems.append("no command `container \(verb)`")
+                continue
+            }
+            while index < words.count {
+                let word = words[index]
+                index += 1
+                if word.hasPrefix("-") {
+                    guard let takesValue = flags[word] else {
+                        problems.append("`container \(verb)` has no \(word)")
+                        continue
+                    }
+                    if takesValue { index += 1 }
+                } else if verb == "run" || verb == "exec" {
+                    break  // The rest is the image's command.
+                }
+            }
+        }
+        #expect(problems.isEmpty, "\(Set(problems).sorted().joined(separator: "\n"))")
+        // A command above that stops early would leave its calls unchecked.
+        let expected: Set = [
+            "run", "exec", "kill", "start", "stop", "delete", "ls", "inspect", "logs", "cp", "build",
+            "image prune", "builder delete", "network create", "network ls", "network delete",
+            "volume create", "volume ls", "volume delete",
+        ]
+        #expect(expected.subtracting(seen) == [], "not called: the commands above no longer reach these")
+        // The calls with the most flags.
+        for start in ["run --name detached ", "exec -i -t -d ", "build -t x "] {
+            #expect(calls.contains { $0.hasPrefix(start) }, "\(start)")
+        }
+    }
+
+    /// Each flag in the help of `container <verb>`, with whether it takes a value. Empty when the
+    /// CLI has no such command.
+    private static func flags(of verb: [String], cli: String) throws -> [String: Bool] {
+        // `build` and `builder` are plugins in newer releases, and the root command asks its
+        // service about them. Their own programs answer without it.
+        let plugin = URL(fileURLWithPath: cli).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("libexec/container/plugins/\(verb[0])/bin/\(verb[0])").path
+        let isPlugin = FileManager.default.isExecutableFile(atPath: plugin)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: isPlugin ? plugin : cli)
+        process.arguments = (isPlugin ? Array(verb.dropFirst()) : verb) + ["--help"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+
+        let lines = output.split(separator: "\n")
+        // A command that only groups others answers for a subcommand it does not have.
+        guard process.terminationStatus == 0,
+              let usage = lines.first(where: { $0.hasPrefix("USAGE:") }), !usage.contains("<subcommand>")
+        else { return [:] }
+        var flags: [String: Bool] = [:]
+        for line in lines where line.hasPrefix("  -") {
+            // "  -e, --env <env>   Set environment variables"
+            let synopsis = line.dropFirst(2).components(separatedBy: "  ")[0]
+            for name in synopsis.prefix(while: { $0 != "<" }).split(whereSeparator: { ", /".contains($0) }) {
+                flags[String(name)] = synopsis.contains("<")
+            }
+        }
+        return flags
     }
 }
