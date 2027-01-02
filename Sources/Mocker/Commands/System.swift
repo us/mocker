@@ -107,9 +107,10 @@ struct SystemInfo: AsyncParsableCommand {
         return String(format: "%.2fGiB", gib)
     }
 
+    /// The name `docker info` uses. `docker version` says `arm64`.
     private static func architectureString() -> String {
         #if arch(arm64)
-        return "arm64"
+        return "aarch64"
         #elseif arch(x86_64)
         return "x86_64"
         #else
