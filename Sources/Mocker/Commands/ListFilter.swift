@@ -1,3 +1,4 @@
+import Foundation
 import MockerKit
 
 /// A `--filter key=value` whose key the command knows how to evaluate.
@@ -20,5 +21,22 @@ struct ListFilter {
             }
             return ListFilter(key: String(parts[0]), value: String(parts[1]))
         }
+    }
+
+    /// The values under each key. In Docker several of one key widen the list (any may match),
+    /// except labels (all must), and different keys narrow it.
+    static func grouped(_ raw: [String], supported: Set<String>) throws -> [String: [String]] {
+        Dictionary(grouping: try parse(raw, supported: supported), by: \.key).mapValues { $0.map(\.value) }
+    }
+
+    /// A name filter is a regular expression in Docker, and may start with the `/` it puts before names.
+    static func name(_ name: String, matches value: String) -> Bool {
+        name == value || [name, "/" + name].contains { $0.range(of: value, options: .regularExpression) != nil }
+    }
+
+    /// `key` or `key=value`.
+    static func labels(_ labels: [String: String], match value: String) -> Bool {
+        let parts = value.split(separator: "=", maxSplits: 1).map(String.init)
+        return parts.count == 2 ? labels[parts[0]] == parts[1] : labels[value] != nil
     }
 }

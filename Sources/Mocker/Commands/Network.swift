@@ -127,11 +127,11 @@ struct NetworkList: AsyncParsableCommand {
         let manager = try NetworkManager(config: config)
         var networks = try await manager.list()
 
-        for f in try ListFilter.parse(filter, supported: ["name", "driver", "id"]) {
-            switch f.key {
-            case "name": networks = networks.filter { $0.name.contains(f.value) }
-            case "driver": networks = networks.filter { $0.driver == f.value }
-            case "id": networks = networks.filter { $0.id.hasPrefix(f.value) }
+        for (key, values) in try ListFilter.grouped(filter, supported: ["name", "driver", "id"]) {
+            switch key {
+            case "name": networks = networks.filter { n in values.contains { ListFilter.name(n.name, matches: $0) } }
+            case "driver": networks = networks.filter { values.contains($0.driver) }
+            case "id": networks = networks.filter { n in values.contains { n.id.hasPrefix($0) } }
             default: break  // unreachable: `parse` rejected every other key
             }
         }
@@ -141,15 +141,10 @@ struct NetworkList: AsyncParsableCommand {
             return
         }
 
-        if let format {
-            for n in networks {
-                var output = format
-                output = output.replacingOccurrences(of: "{{.ID}}", with: n.id)
-                output = output.replacingOccurrences(of: "{{.Name}}", with: n.name)
-                output = output.replacingOccurrences(of: "{{.Driver}}", with: n.driver)
-                output = output.replacingOccurrences(of: "{{.Scope}}", with: "local")
-                print(output)
-            }
+        if let format, format != "table" {
+            let records = networks.map { ["ID": $0.id, "Name": $0.name, "Driver": $0.driver, "Scope": "local"] }
+            let headings = ["ID": "Network ID", "Name": "Name", "Driver": "Driver", "Scope": "Scope"]
+            for line in try ListFormat.lines(format, records: records, headings: headings) { print(line) }
             return
         }
 
@@ -207,7 +202,7 @@ struct NetworkInspect: AsyncParsableCommand {
     }
 }
 
-struct NetworkConnect: AsyncParsableCommand {
+struct NetworkConnect: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         commandName: "connect",
         abstract: "Connect a container to a network"
@@ -240,7 +235,20 @@ struct NetworkConnect: AsyncParsableCommand {
     @Option(name: .customLong("link-local-ip"), parsing: .singleValue, help: "Add a link-local address for the container")
     var linkLocalIp: [String] = []
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if !alias.isEmpty { ignored.append("--alias") }
+        if !driverOpt.isEmpty { ignored.append("--driver-opt") }
+        if gwPriority != nil { ignored.append("--gw-priority") }
+        if ip != nil { ignored.append("--ip") }
+        if ip6 != nil { ignored.append("--ip6") }
+        if !link.isEmpty { ignored.append("--link") }
+        if !linkLocalIp.isEmpty { ignored.append("--link-local-ip") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let config = MockerConfig()
         let manager = try NetworkManager(config: config)
         try await manager.connect(container: container, network: network)

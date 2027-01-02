@@ -70,10 +70,10 @@ struct VolumeList: AsyncParsableCommand {
         let manager = try VolumeManager(config: config)
         var volumes = try await manager.list()
 
-        for f in try ListFilter.parse(filter, supported: ["name", "driver"]) {
-            switch f.key {
-            case "name": volumes = volumes.filter { $0.name.contains(f.value) }
-            case "driver": volumes = volumes.filter { $0.driver == f.value }
+        for (key, values) in try ListFilter.grouped(filter, supported: ["name", "driver"]) {
+            switch key {
+            case "name": volumes = volumes.filter { v in values.contains { ListFilter.name(v.name, matches: $0) } }
+            case "driver": volumes = volumes.filter { values.contains($0.driver) }
             default: break  // unreachable: `parse` rejected every other key
             }
         }
@@ -83,13 +83,10 @@ struct VolumeList: AsyncParsableCommand {
             return
         }
 
-        if let format {
-            for v in volumes {
-                var output = format
-                output = output.replacingOccurrences(of: "{{.Name}}", with: v.name)
-                output = output.replacingOccurrences(of: "{{.Driver}}", with: v.driver)
-                print(output)
-            }
+        if let format, format != "table" {
+            let records = volumes.map { ["Name": $0.name, "Driver": $0.driver] }
+            let headings = ["Name": "Volume Name", "Driver": "Driver"]
+            for line in try ListFormat.lines(format, records: records, headings: headings) { print(line) }
             return
         }
 

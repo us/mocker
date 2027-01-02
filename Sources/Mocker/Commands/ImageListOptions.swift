@@ -38,10 +38,8 @@ struct ImageListOptions: ParsableArguments {
             return
         }
 
-        if format != nil {
-            for img in images {
-                print(formatLine(img))
-            }
+        if let format, format != "table" {
+            for line in try formatted(images, format) { print(line) }
             return
         }
 
@@ -58,50 +56,47 @@ struct ImageListOptions: ParsableArguments {
         TableFormatter.print(headers: headers, rows: rows)
     }
 
-    /// Render a single image through the `--format` template. Pure; safe to unit-test.
-    func formatLine(_ img: ImageInfo) -> String {
-        var output = format ?? ""
-        output = output.replacingOccurrences(of: "{{.ID}}", with: noTrunc ? img.id : img.shortID)
-        output = output.replacingOccurrences(of: "{{.Repository}}", with: img.repository)
-        output = output.replacingOccurrences(of: "{{.Tag}}", with: img.tag)
-        output = output.replacingOccurrences(of: "{{.Digest}}", with: "<none>")
-        output = output.replacingOccurrences(of: "{{.CreatedAt}}", with: img.createdAgo)
-        output = output.replacingOccurrences(of: "{{.Size}}", with: img.sizeString)
-        output = output.replacingOccurrences(of: "{{.Labels}}", with: img.labels.map { "\($0.key)=\($0.value)" }.joined(separator: ","))
-        return output
+    /// Render the images through a `--format` template. Pure; safe to unit-test.
+    func formatted(_ images: [ImageInfo], _ format: String) throws -> [String] {
+        try ListFormat.lines(format, records: images.map { img in
+            [
+                "ID": noTrunc ? img.id : img.shortID, "Repository": img.repository, "Tag": img.tag,
+                "Digest": "<none>", "CreatedAt": img.createdAgo, "CreatedSince": img.createdAgo, "Size": img.sizeString,
+                "Labels": img.labels.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
+            ]
+        }, headings: [
+            "ID": "Image ID", "Repository": "Repository", "Tag": "Tag", "Digest": "Digest",
+            "CreatedAt": "Created At", "CreatedSince": "Created", "Size": "Size", "Labels": "Labels",
+        ])
     }
 
     /// Apply Docker-style `--filter` predicates. Pure; safe to unit-test.
     func filtered(_ images: [ImageInfo]) throws -> [ImageInfo] {
         var images = images
-        for f in try ListFilter.parse(filter, supported: ["dangling", "reference", "label"]) {
-            switch f.key {
+        for (key, values) in try ListFilter.grouped(filter, supported: ["dangling", "reference", "label"]) {
+            switch key {
             case "dangling":
                 // The same set `image prune` removes, so `rmi $(images -qf dangling=true)`
                 // deletes only untagged builds. Any other value must fail rather than match all.
-                let dangling: Bool
-                switch f.value.lowercased() {
-                case "true", "1": dangling = true
-                case "false", "0": dangling = false
-                default: throw MockerError.operationFailed("invalid filter 'dangling=\(f.value)'")
+                let wanted: [Bool] = try values.map { value in
+                    switch value.lowercased() {
+                    case "true", "1": true
+                    case "false", "0": false
+                    default: throw MockerError.operationFailed("invalid filter 'dangling=\(value)'")
+                    }
                 }
-                images = images.filter { ImageManager.isDangling($0) == dangling }
+                images = images.filter { wanted.contains(ImageManager.isDangling($0)) }
             case "reference":
                 // Docker matches a bare repo (any tag) or an exact repo:tag, by the name
                 // it shows: a pulled `alpine` is stored as `docker.io/library/alpine`.
                 // Glob (`*`) is not supported.
                 images = images.filter { image in
                     [image.repository, Self.familiar(image.repository)].contains {
-                        $0 == f.value || "\($0):\(image.tag)" == f.value
+                        values.contains($0) || values.contains("\($0):\(image.tag)")
                     }
                 }
             case "label":
-                let labelParts = f.value.split(separator: "=", maxSplits: 1)
-                if labelParts.count == 2 {
-                    images = images.filter { $0.labels[String(labelParts[0])] == String(labelParts[1]) }
-                } else {
-                    images = images.filter { $0.labels[f.value] != nil }
-                }
+                images = images.filter { image in values.allSatisfy { ListFilter.labels(image.labels, match: $0) } }
             default:
                 break  // unreachable: `parse` rejected every other key
             }

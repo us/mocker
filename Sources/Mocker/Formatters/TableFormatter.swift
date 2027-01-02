@@ -4,7 +4,11 @@ import Foundation
 enum TableFormatter {
     /// Print a formatted table with headers and rows.
     static func print(headers: [String], rows: [[String]]) {
-        guard !headers.isEmpty else { return }
+        for line in lines(headers: headers, rows: rows) { Swift.print(line) }
+    }
+
+    static func lines(headers: [String], rows: [[String]]) -> [String] {
+        guard !headers.isEmpty else { return [] }
 
         // Calculate column widths
         var widths = headers.map(\.count)
@@ -14,18 +18,14 @@ enum TableFormatter {
             }
         }
 
-        // Print header
         let headerLine = zip(headers, widths).map { header, width in
             header.uppercased().padding(toLength: width + 3, withPad: " ", startingAt: 0)
         }.joined()
-        Swift.print(headerLine)
 
-        // Print rows
-        for row in rows {
-            let line = zip(row, widths).map { cell, width in
+        return [headerLine] + rows.map { row in
+            zip(row, widths).map { cell, width in
                 cell.padding(toLength: width + 3, withPad: " ", startingAt: 0)
             }.joined()
-            Swift.print(line)
         }
     }
 

@@ -308,10 +308,10 @@ struct CLITests {
     func imageLsFormat() throws {
         let img = ImageInfo(id: "abc123def456789", repository: "nginx", tag: "latest", labels: ["env": "prod"])
         let opts = try ImageLs.parse(["--format", "{{.Repository}}:{{.Tag}} {{.Labels}}"]).options
-        #expect(opts.formatLine(img) == "nginx:latest env=prod")
+        #expect(try opts.formatted([img], opts.format ?? "") == ["nginx:latest env=prod"])
 
         let noTrunc = try ImageLs.parse(["--format", "{{.ID}}", "--no-trunc"]).options
-        #expect(noTrunc.formatLine(img) == "abc123def456789")
+        #expect(try noTrunc.formatted([img], noTrunc.format ?? "") == ["abc123def456789"])
     }
 
     @Test("container ls command accepts all list flags")
