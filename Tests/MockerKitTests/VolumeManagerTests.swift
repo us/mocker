@@ -84,17 +84,28 @@ struct VolumeManagerTests {
     @Test("remove deletes a directory volume and sends a native volume to the runtime")
     func removeRouting() async throws {
         let config = try dataRoot(directories: ["old"])
-        let runner = MockProcessRunner(responses: [(listJSON, 0)])
+        let runner = MockProcessRunner(responses: [(listJSON, 0), ("[]", 0), (listJSON, 0)])
         let manager = try VolumeManager(config: config, runner: runner, cli: "/usr/bin/container")
 
         _ = try await manager.remove("old")
         #expect(!FileManager.default.fileExists(atPath: "\(config.volumesPath)/old"))
-        #expect(await runner.calls.map(\.arguments) == [["volume", "ls", "--format", "json"]])
+        #expect(await runner.calls.map(\.arguments) == [
+            ["volume", "ls", "--format", "json"], ["ls", "--all", "--format", "json"],
+        ])
 
         _ = try await manager.remove("shared")
         #expect(await runner.calls.last?.arguments == ["volume", "delete", "shared"])
 
         await #expect(throws: MockerError.self) { try await manager.remove("missing") }
+    }
+
+    @Test("A directory volume is in use by every container that mounts it or a folder in it")
+    func mountedBy() {
+        func entry(_ id: String, _ source: String) -> [String: Any] {
+            ["id": id, "configuration": ["mounts": [["source": source]]]]
+        }
+        let entries = [entry("a", "/v/data/_data"), entry("b", "/v/data/_data/sub"), entry("c", "/v/data/_data2")]
+        #expect(VolumeManager.containers(mounting: "/v/data/_data", in: entries) == ["a", "b"])
     }
 
     @Test("prune removes only anonymous native volumes unless all is set, never directory ones")
