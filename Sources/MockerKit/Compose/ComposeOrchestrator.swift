@@ -155,16 +155,12 @@ public actor ComposeOrchestrator {
             configs[serviceName] = try makeConfig(service, composeFile: composeFile, detach: detach)
         }
 
-        for action in actions where action.kind == .removeAndRecreate {
-            if let existing = observed.first(where: { $0.serviceName == action.serviceName }) {
-                if let live = (try? await engine.list(all: true))?.first(where: { $0.name == existing.name }),
-                   live.state.isActive {
-                    _ = try? await engine.stop(live.id)
-                    events.append(.containerStopped(live.name))
-                }
-                _ = try? await engine.remove(existing.name, force: true)
-                events.append(.containerRemoved(existing.name))
-            }
+        let replaced = Set(actions.filter { $0.kind == .removeAndRecreate }.compactMap { action in
+            observed.first { $0.serviceName == action.serviceName }?.name
+        })
+        if !replaced.isEmpty {
+            events += try await stopAndRemove(
+                try await ps().filter { replaced.contains($0.name) }, composeFile: composeFile)
         }
 
         // Start services in dependency order

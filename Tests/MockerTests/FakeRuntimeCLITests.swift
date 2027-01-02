@@ -43,7 +43,7 @@ struct FakeRuntimeCLITests {
                       echo '[\(network)'"$(cat ../networks 2>/dev/null)]"
                     fi ;;
                   volume) echo '\(volumes)' ;;
-                  stop|delete) shift; for name; do rm -f "./$name"; done ;;
+                  stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
                   build) [ ! -e ../broken-build ] ;;
                   run) touch "./$3"; echo "$3" ;;
                   *) exit 1 ;;
@@ -78,6 +78,9 @@ struct FakeRuntimeCLITests {
         }
 
         func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
+
+        /// The runtime refuses to stop or delete.
+        func jam() throws { try Data().write(to: root.appendingPathComponent("stuck")) }
 
         /// The runtime was called with these, in order.
         var calls: [String] {
@@ -212,6 +215,20 @@ struct FakeRuntimeCLITests {
                 }
             }
             #expect(order == ["build", "stop", "delete", "run"])
+        }
+    }
+
+    @Test("compose up fails when the container to replace does not stop")
+    func composeStuck() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {build: .}\n")
+            try m.dockerfile()
+            try m.jam()
+            try await m.add("shop-web-1", service: "web")
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code != 0)
+            #expect(up.err.contains("failed to stop container shop-web-1"), "\(up.err)")
+            #expect(try m.calls.contains { $0.hasPrefix("run") } == false)
         }
     }
 
