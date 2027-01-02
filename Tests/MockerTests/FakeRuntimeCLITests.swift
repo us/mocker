@@ -861,6 +861,10 @@ struct FakeRuntimeCLITests {
                     cpus: 2
                     mem_limit: 512m
                     platform: linux/arm64
+                    cap_add: [NET_ADMIN]
+                    cap_drop: [ALL]
+                    init: true
+                    ulimits: {nofile: {soft: 1024, hard: 2048}, nproc: 512}
                 """)
             for dir in ["a", "b"] {
                 try FileManager.default.createDirectory(
@@ -876,7 +880,9 @@ struct FakeRuntimeCLITests {
             #expect(up.code == 0, "\(up.err)")
 
             // Variables and labels come in no fixed order: each flag is compared with its value.
-            let arguments = try m.runArguments
+            let all = try m.runArguments
+            #expect(all.contains("--init"))
+            let arguments = all.filter { $0 != "--init" }
             let image = try #require(arguments.firstIndex(of: "shop-web:latest"))
             #expect(Array(arguments[image...]) == ["shop-web:latest", "-c", "echo a  b"])
             #expect(arguments.first == "run")
@@ -885,7 +891,9 @@ struct FakeRuntimeCLITests {
                 .filter { !$0.hasPrefix("-l com.mocker.") }
             let folder = m.folder.resolvingSymlinksInPath().path
             #expect(pairs.map { $0.replacingOccurrences(of: m.folder.path, with: folder) }.sorted() == [
-                "--arch arm64", "--entrypoint /bin/sh", "--name shop-web-1", "--network shop-default", "--os linux",
+                "--arch arm64", "--cap-add NET_ADMIN", "--cap-drop ALL", "--entrypoint /bin/sh",
+                "--name shop-web-1", "--network shop-default", "--os linux",
+                "--ulimit nofile=1024:2048", "--ulimit nproc=512",
                 "--user 1000:1000", "-c 2", "-e FILE=from-file", "-e MODE=dev", "-l own=1", "-m 512M",
                 "-p 127.0.0.1:8080:80/tcp", "-v \(folder)/a:/a", "-v \(folder)/b:/b:ro", "-v \(folder)/b:/c", "-w /app",
             ])

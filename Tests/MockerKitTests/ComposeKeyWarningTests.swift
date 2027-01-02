@@ -31,11 +31,14 @@ struct ComposeKeyWarningTests {
                   - {type: bind, source: ./src, target: /src, consistency: cached, bind: {create_host_path: true}}
                 mem_limit: 1g
                 shm_size: 64m
+                cap_add: [NET_ADMIN]
+                cap_drop: [ALL]
+                ulimits: {nofile: 1024}
                 cpus: 2
                 deploy: {replicas: 1, mode: replicated, resources: {limits: {memory: 1g, cpus: "2"}}}
                 restart: "no"
                 privileged: false
-                init: false
+                init: true
                 tty: false
                 scale: 1
                 pull_policy: missing
@@ -102,7 +105,7 @@ struct ComposeKeyWarningTests {
     @Test("merged files warn once, and only for the services that are started")
     func mergedAndFiltered() throws {
         let merged = ComposeFile.merge([
-            try ComposeFile.parse("services: {web: {image: web, tmpfs: /a}, job: {image: job, init: true}}"),
+            try ComposeFile.parse("services: {web: {image: web, tmpfs: /a}, job: {image: job, tty: true}}"),
             try ComposeFile.parse("services: {web: {tmpfs: /b}}"),
         ])
         #expect(merged.filtering(services: ["web"]).unreadKeyWarnings

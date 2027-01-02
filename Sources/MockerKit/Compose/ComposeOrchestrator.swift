@@ -916,10 +916,14 @@ public actor ComposeOrchestrator {
             user: service.user,
             entrypoint: exec.entrypoint,
             platform: service.platform,
+            capAdd: service.capAdd,
+            capDrop: service.capDrop,
             // The runtime has no restart policy and no soft limits; those are not enforced.
             shmSize: service.shmSize,
             memory: service.memLimit,
-            cpus: service.cpus
+            cpus: service.cpus,
+            useInit: service.useInit ?? false,
+            ulimits: service.ulimits.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
         )
     }
 

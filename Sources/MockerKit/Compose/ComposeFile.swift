@@ -770,6 +770,12 @@ public struct ComposeService: Sendable {
     public var memSwapLimit: String?
     public var shmSize: String?
     public var pidsLimit: Int?
+    public var capAdd: [String] = []
+    public var capDrop: [String] = []
+    /// `init:`; nil when the file does not say.
+    public var useInit: Bool?
+    /// `ulimits:` by name, each `soft:hard` or one number for both.
+    public var ulimits: [String: String] = [:]
 
     // deploy.restart_policy — Docker Compose deploy spec
     public var restartPolicyDelay: String?
@@ -785,7 +791,7 @@ public struct ComposeService: Sendable {
         case name, image, command, entrypoint, environment, ports, volumes, networks
         case restart, labels, hostname, workingDir, platform, user
         case memLimit, cpus, memReservation, cpusReservation, memSwapLimit
-        case shmSize, pidsLimit
+        case shmSize, pidsLimit, capAdd, capDrop, useInit, ulimits
         case restartPolicyDelay, restartPolicyMaxAttempts, restartPolicyWindow
     }
 
@@ -891,6 +897,10 @@ public struct ComposeService: Sendable {
             restartPolicyMaxAttempts: restartPolicyMaxAttempts,
             restartPolicyWindow: restartPolicyWindow
         )
+        service.capAdd = (dict["cap_add"] as? [Any] ?? []).map { "\($0)" }
+        service.capDrop = (dict["cap_drop"] as? [Any] ?? []).map { "\($0)" }
+        service.useInit = ComposeFile.bool(dict["init"])
+        service.ulimits = try parseUlimits(dict["ulimits"], service: name)
         let dependencies = dict["depends_on"] as? [String: Any]
         service.requiredSaid = Set(service.dependsOn.filter {
             dependencies == nil || (dependencies?[$0] as? [String: Any])?["required"] != nil
@@ -955,6 +965,10 @@ public struct ComposeService: Sendable {
         result.memSwapLimit = other.memSwapLimit ?? result.memSwapLimit
         result.shmSize = other.shmSize ?? result.shmSize
         result.pidsLimit = other.pidsLimit ?? result.pidsLimit
+        result.capAdd = Self.union(result.capAdd, other.capAdd, by: { $0 })
+        result.capDrop = Self.union(result.capDrop, other.capDrop, by: { $0 })
+        result.useInit = other.useInit ?? result.useInit
+        result.ulimits.merge(other.ulimits) { _, new in new }
         result.restartPolicyDelay = other.restartPolicyDelay ?? result.restartPolicyDelay
         result.restartPolicyMaxAttempts = other.restartPolicyMaxAttempts ?? result.restartPolicyMaxAttempts
         result.restartPolicyWindow = other.restartPolicyWindow ?? result.restartPolicyWindow
@@ -999,6 +1013,10 @@ public struct ComposeService: Sendable {
             case "memswap_limit": memSwapLimit = nil
             case "shm_size": shmSize = nil
             case "pids_limit": pidsLimit = nil
+            case "cap_add": capAdd = []
+            case "cap_drop": capDrop = []
+            case "init": useInit = nil
+            case "ulimits": ulimits = [:]
             case "deploy":
                 (memLimit, cpus, memReservation, cpusReservation, pidsLimit) = (nil, nil, nil, nil, nil)
                 (restartPolicyDelay, restartPolicyMaxAttempts, restartPolicyWindow) = (nil, nil, nil)
@@ -1263,6 +1281,23 @@ public struct ComposeService: Sendable {
         return Dictionary(pairs) { _, last in last }
     }
 
+    /// `nofile: 1024` or `nofile: {soft: 1024, hard: 2048}`.
+    private static func parseUlimits(_ value: Any?, service: String) throws -> [String: String] {
+        var limits: [String: String] = [:]
+        for (name, item) in value as? [String: Any] ?? [:] {
+            if let limit = parseIntValue(item) {
+                limits[name] = "\(limit)"
+            } else if let pair = item as? [String: Any],
+                let soft = parseIntValue(pair["soft"]), let hard = parseIntValue(pair["hard"]) {
+                limits[name] = "\(soft):\(hard)"
+            } else {
+                throw MockerError.composeParseError(
+                    "service \"\(service)\": ulimits.\(name) needs a number, or soft and hard")
+            }
+        }
+        return limits
+    }
+
     // MARK: - Resource limit parsing
 
     /// Extract a string value from a YAML node (string or number).
@@ -1356,6 +1391,11 @@ extension ComposeService: Encodable {
         try c.encodeIfPresent(memSwapLimit, forKey: .memSwapLimit)
         try c.encodeIfPresent(shmSize, forKey: .shmSize)
         try c.encodeIfPresent(pidsLimit, forKey: .pidsLimit)
+        // Only when set, so that other containers of an earlier release are not recreated.
+        if !capAdd.isEmpty { try c.encode(capAdd, forKey: .capAdd) }
+        if !capDrop.isEmpty { try c.encode(capDrop, forKey: .capDrop) }
+        if useInit == true { try c.encode(true, forKey: .useInit) }
+        if !ulimits.isEmpty { try c.encode(ulimits, forKey: .ulimits) }
         try c.encodeIfPresent(restartPolicyDelay, forKey: .restartPolicyDelay)
         try c.encodeIfPresent(restartPolicyMaxAttempts, forKey: .restartPolicyMaxAttempts)
         try c.encodeIfPresent(restartPolicyWindow, forKey: .restartPolicyWindow)
