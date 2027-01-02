@@ -45,6 +45,7 @@ struct FakeRuntimeCLITests {
                   volume) echo '\(volumes)' ;;
                   start) [ -e ../broken-start ] && { echo 'Error: no such kernel' >&2; exit 1; }; touch "./$2" ;;
                   stop|delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
+                  images) echo 'NAME TAG DIGEST'; [ -e ../image ] && echo "shop-web latest $(cat ../image)" ;;
                   build) [ ! -e ../broken-build ] ;;
                   run) touch "./$3"; echo "$3" ;;
                   *) exit 1 ;;
@@ -78,6 +79,11 @@ struct FakeRuntimeCLITests {
 
         var running: Set<String> {
             get throws { Set(try FileManager.default.contentsOfDirectory(atPath: live.path)) }
+        }
+
+        /// The ID the image of the service `web` has from now on.
+        func image(_ id: String) throws {
+            try id.write(to: root.appendingPathComponent("image"), atomically: true, encoding: .utf8)
         }
 
         func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
@@ -252,6 +258,7 @@ struct FakeRuntimeCLITests {
             let failed = try m.mocker("compose", command)
             #expect(failed.code != 0)
             #expect(failed.err.contains("shop-web-1"), "\(failed.err)")
+            #expect(failed.err.contains("no such kernel"), "\(failed.err)")
             #expect(!failed.out.contains("Started"))
             #expect(try m.calls.contains("start shop-web-1"))
         }
@@ -265,6 +272,25 @@ struct FakeRuntimeCLITests {
             try await m.add("shop-db-1", service: "db", running: false)
             #expect(try m.mocker("compose", "start").out
                 == "Container shop-db-1  Started\nContainer shop-web-1  Started\n")
+        }
+    }
+
+    @Test("compose up replaces a container whose image changed, and only that one")
+    func composeNewImage() async throws {
+        try await machine { m in
+            try m.compose("services:\n  web: {build: .}\n")
+            try m.dockerfile()
+            try m.image("aaaaaaaaaaaa")
+            #expect(try m.mocker("compose", "up", "-d").code == 0)
+            func runs() throws -> Int { try m.calls.filter { $0.hasPrefix("run ") }.count }
+
+            #expect(try m.mocker("compose", "up", "-d", "--build").code == 0)
+            #expect(try runs() == 1)
+            try m.image("bbbbbbbbbbbb")
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+            #expect(try runs() == 2)
+            #expect(try m.calls.contains("delete shop-web-1"))
         }
     }
 
