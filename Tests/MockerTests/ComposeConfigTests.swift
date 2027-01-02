@@ -236,6 +236,56 @@ struct ComposeConfigTests {
         #expect(reparsed.services["app"]?.environment["URL"] == "http://example.com:8080")
     }
 
+    @Test("config output gives the same services, networks and volumes again")
+    func composeConfigKeepsEverything() throws {
+        let dir = FileManager.default.temporaryDirectory
+        let compose = try ComposeFile.load(content: """
+        services:
+          db:
+            image: postgres:17
+            command: ["sleep", 3600, "a: b # c", "yes"]
+            entrypoint: ["/bin/sh", "-c"]
+            volumes: ["data:/var/lib/postgresql/data", "./conf:/etc/conf:ro"]
+            networks: [back, shared]
+            labels: {"com.example.on": true, "note": "cost: $$5"}
+            restart: "no"
+            hostname: "01"
+            working_dir: /srv
+            platform: linux/arm64
+            shm_size: 64m
+            memswap_limit: 2g
+            deploy:
+              resources: {limits: {pids: 100}}
+              restart_policy: {delay: 5s, max_attempts: 3, window: 60s}
+          web:
+            image: nginx
+            depends_on: {db: {condition: service_started}}
+        networks:
+          back:
+          shared: {external: true, name: company}
+        volumes:
+          data:
+          logs: {driver: nfs}
+        """, projectDir: dir)
+        try compose.validateVolumes()
+
+        let output = ComposeConfig.renderConfig(composeFile: compose, projectName: "proj")
+        let again = try ComposeFile.load(content: output, projectDir: dir)
+
+        try again.validateVolumes()
+        try again.validateNetworkReferences()
+        for name in ["db", "web"] {
+            let (before, after) = (try #require(compose.services[name]), try #require(again.services[name]))
+            #expect(ComposeService.hash(of: after) == ComposeService.hash(of: before), "\(output)")
+            #expect(after.dependsOn == before.dependsOn)
+        }
+        #expect(again.networks["shared"]?.external == true)
+        #expect(again.networks["shared"]?.customName == "company")
+        #expect(again.networks["back"]?.external == false)
+        #expect(Set(again.volumes.keys) == ["data", "logs"])
+        #expect(again.volumes["logs"]?.driver == "nfs")
+    }
+
     @Test("--rmi accepts only all|local and rejects anything else")
     func rmiValidation() throws {
         #expect(try ComposeDown.parseRemoveImages(nil) == nil)
