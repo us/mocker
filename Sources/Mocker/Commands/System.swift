@@ -178,7 +178,9 @@ struct SystemPrune: AsyncParsableCommand {
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
 
-        try await ContainerPrune.prune(engine)
+        // A container that cannot be removed does not keep the rest from being pruned.
+        var failure: ExitCode?
+        do { try await ContainerPrune.prune(engine) } catch let code as ExitCode { failure = code }
 
         Self.report("Deleted Networks:", try await NetworkManager(config: config).prune())
 
@@ -196,6 +198,7 @@ struct SystemPrune: AsyncParsableCommand {
         if cache > 0 { print("Deleted build cache\n") }
 
         print("Total reclaimed space: \(ImagePrune.bytes(images.reclaimed + cache))")
+        if let failure { throw failure }
     }
 
     static func report(_ title: String, _ names: [String]) {

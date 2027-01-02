@@ -9,6 +9,8 @@ public enum ComposeEvent: Sendable {
     case containerRunning(String)
     case containerStopped(String)
     case containerRemoved(String)
+    /// The runtime refused; `down` goes on and reports it at the end.
+    case containerNotRemoved(reason: String)
     case networkRemoved(String)
     case volumeRemoved(String)
     case imageRemoved(String)
@@ -256,7 +258,7 @@ public actor ComposeOrchestrator {
         let keptImages = Set(Self.disabledServices(of: staying, composeFile: composeFile)
             .map { $0.buildTag(projectName: projectName) })
 
-        events += try await stopAndRemove(containers, composeFile: composeFile, timeout: timeout)
+        events += try await stopAndRemove(containers, composeFile: composeFile, timeout: timeout, goOn: true)
 
         // Remove networks. The backend can still consider a just-removed container
         // attached for a moment, so retry briefly instead of silently leaving the
@@ -677,7 +679,7 @@ public actor ComposeOrchestrator {
     /// Nothing of a group is removed when one of it does not stop: `restart` would not get to
     /// create the others again. They are only stopped then, and `up` starts them.
     private func stopAndRemove(
-        _ containers: [ContainerInfo], composeFile: ComposeFile, timeout: Int? = nil
+        _ containers: [ContainerInfo], composeFile: ComposeFile, timeout: Int? = nil, goOn: Bool = false
     ) async throws -> [ComposeEvent] {
         var events: [ComposeEvent] = []
         for group in Self.stopOrder(containers, composeFile: composeFile) {
@@ -685,11 +687,18 @@ public actor ComposeOrchestrator {
             let results = await engine.stop(active.map(\.id), timeout: timeout)
             for container in active {
                 // One that ended by itself meanwhile is fine.
-                do { _ = try results[container.id]?.get() } catch MockerError.containerNotRunning {}
+                do { _ = try results[container.id]?.get() } catch MockerError.containerNotRunning {} catch MockerError.containerNotFound {}
                 events.append(.containerStopped(container.name))
             }
             for container in group {
-                _ = try await engine.remove(container.id)
+                do {
+                    _ = try await engine.remove(container.id)
+                } catch MockerError.containerNotFound {
+                    // A `compose run --rm` that ended at this moment: gone is what was asked.
+                } catch where goOn {
+                    events.append(.containerNotRemoved(reason: error.localizedDescription))
+                    continue
+                }
                 events.append(.containerRemoved(container.name))
             }
         }

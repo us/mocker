@@ -41,7 +41,12 @@ struct FakeRuntimeCLITests {
                         printf ']'
                       else echo ID; ls; fi ;;
                   inspect) [ -e ../foreign ] ;;
-                  logs) printf 'one\\n\\nthree\\n' ;;
+                  logs) if [ -e ../together ]; then
+                          touch "../seen-$2"
+                          [ -e ../seen-shop-db-1 ] && [ -e ../seen-shop-web-1 ] && rm -f ./shop-*
+                          [ "$(grep -c '^logs' ../calls)" -lt 20 ] || { rm -f ./shop-*; touch ../gave-up; }
+                        fi
+                        printf 'one\\n\\nthree\\n' ;;
                   network)
                     if [ "$2" = create ]; then
                       for name; do :; done
@@ -57,8 +62,8 @@ struct FakeRuntimeCLITests {
                       echo '[\(volumes)'"$(cat ../volumes 2>/dev/null)]"
                     fi ;;
                   start) [ -e ../broken-start ] && { echo 'Error: no such kernel' >&2; exit 1; }; touch "./$2" ;;
-                  stop) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name"; done ;;
-                  delete) [ -e ../stuck ] && exit 1; shift; for name; do rm -f "./$name" "../all/$name"; done ;;
+                  stop) [ -e ../stuck ] && exit 1; [ "$3" != BOGUS ] || { echo "Error: invalid signal BOGUS" >&2; exit 1; }; shift; for name; do rm -f "./$name"; done ;;
+                  delete) [ -e ../stuck ] && exit 1; [ ! -e ../vanishes ] || rm -f ../.mocker/containers/"$(cat ../vanishes)".json; shift; for name; do rm -f "./$name" "../all/$name"; done ;;
                   kill) [ "$3" != KILL ] || rm -f "./$4" ;;
                   images) echo 'NAME TAG DIGEST'; [ -e ../image ] && echo "shop-web latest $(cat ../image)" ;;
                   build) echo built; [ ! -e ../broken-build ] ;;
@@ -129,6 +134,15 @@ struct FakeRuntimeCLITests {
 
         func breakRun(_ name: String) throws {
             try name.write(to: root.appendingPathComponent("broken-run"), atomically: true, encoding: .utf8)
+        }
+
+        /// A switch the stand-in runtime reads.
+        func flag(_ name: String, _ content: String = "") throws {
+            try content.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+
+        func has(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path)
         }
 
         /// The runtime refuses to stop or delete.
@@ -848,6 +862,72 @@ struct FakeRuntimeCLITests {
             #expect(pruned.out == "Deleted Containers:\nold\n\nTotal reclaimed space: 0B\n")
             #expect(try await m.recorded() == ["web"])
             #expect(try m.running == ["web"])
+        }
+    }
+
+    @Test("down goes on after a delete the runtime refuses, and ends with an error")
+    func downRefused() async throws {
+        try await machine { m in
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web, depends_on: [db]}\n")
+            try await m.add("shop-db-1", service: "db")
+            try await m.add("shop-web-1", service: "web")
+            try m.refuse()
+            let down = try m.mocker("compose", "down")
+            #expect(down.code != 0)
+            #expect(down.err.contains("runtime says no"), "\(down.err)")
+            let calls = try m.calls
+            #expect(calls.contains("delete shop-web-1"))
+            #expect(calls.contains("delete shop-db-1"))
+            #expect(try await m.recorded() == ["shop-db-1", "shop-web-1"])
+        }
+    }
+
+    @Test("down takes a container that went away meanwhile as removed")
+    func downVanished() async throws {
+        try await machine { m in
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web, depends_on: [db]}\n")
+            try await m.add("shop-db-1", service: "db")
+            try await m.add("shop-web-1", service: "web")
+            try m.flag("vanishes", "shop-db-1")
+            let down = try m.mocker("compose", "down")
+            #expect(down.code == 0, "\(down.err)")
+        }
+    }
+
+    @Test("container prune and system prune go on after a refused delete, and end with an error")
+    func pruneRefused() async throws {
+        try await machine { m in
+            try await m.add("one", running: false)
+            try await m.add("two", running: false)
+            try m.refuse()
+            #expect(try m.mocker("container", "prune", "-f").code != 0)
+            let calls = try m.calls
+            #expect(calls.contains("delete one"))
+            #expect(calls.contains("delete two"))
+            #expect(try m.mocker("system", "prune", "-f").code != 0)
+            #expect(try m.calls.contains { $0.hasPrefix("network ") })
+        }
+    }
+
+    @Test("compose logs -f follows all services at the same time")
+    func followTogether() async throws {
+        try await machine { m in
+            try m.compose("services:\n  db: {image: db}\n  web: {image: web}\n")
+            try await m.add("shop-db-1", service: "db")
+            try await m.add("shop-web-1", service: "web")
+            try m.flag("together")
+            #expect(try m.mocker("compose", "logs", "-f").code == 0)
+            #expect(!m.has("gave-up"))
+        }
+    }
+
+    @Test("stop shows why the runtime refused")
+    func stopReason() async throws {
+        try await machine { m in
+            try await m.add("web")
+            let stop = try m.mocker("stop", "-s", "BOGUS", "web")
+            #expect(stop.code != 0)
+            #expect(stop.err.contains("invalid signal BOGUS"), "\(stop.err)")
         }
     }
 }

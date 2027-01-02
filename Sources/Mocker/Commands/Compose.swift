@@ -166,6 +166,7 @@ enum ComposeFormatter {
         case .networkRemoved(let name): ("Network \(name)", "Removed")
         case .volumeRemoved(let name): ("Volume \(name)", "Removed")
         case .imageRemoved(let name): ("Image \(name)", "Removed")
+        case .containerNotRemoved(let reason): ("Container", reason)
         }
     }
 }
@@ -415,8 +416,15 @@ struct ComposeDown: AsyncParsableCommand {
             removeImages: removeImages, timeout: timeout,
             removeOrphans: removeOrphans
         )
-        let totalResources = events.count
-        ComposeFormatter.printEvents(events, total: totalResources)
+        var refused = false
+        let done = events.filter { event in
+            guard case .containerNotRemoved(let reason) = event else { return true }
+            FileHandle.standardError.write(Data("Error: \(reason)\n".utf8))
+            refused = true
+            return false
+        }
+        ComposeFormatter.printEvents(done, total: done.count)
+        if refused { throw ExitCode.failure }
     }
 
     /// Validate `--rmi`. An unrecognized value used to be accepted and ignored, which
@@ -594,12 +602,18 @@ struct ComposeLogs: AsyncParsableCommand, IgnoresOptions {
             targets = containers
         }
 
-        try await forEachName(targets.map(\.id)) { id in
-            if follow {
-                try await engine.followLogs(id, tail: tail?.lines)
-            } else {
-                for line in try await engine.logs(id, tail: tail?.lines) { print(line) }
+        let lines = tail?.lines
+        guard follow else {
+            return try await forEachName(targets.map(\.id)) { id in
+                for line in try await engine.logs(id, tail: lines) { print(line) }
             }
+        }
+        // All at once, as Docker does: one after another, the second waits for the first to stop.
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for id in targets.map(\.id) {
+                group.addTask { try await forEachName([id]) { try await engine.followLogs($0, tail: lines) } }
+            }
+            try await group.waitForAll()
         }
     }
 }
