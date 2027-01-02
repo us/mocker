@@ -207,14 +207,7 @@ public actor ComposeOrchestrator {
         var events: [ComposeEvent] = []
         let containers = try await ps()
 
-        for container in containers {
-            if container.state.isActive {
-                _ = try await engine.stop(container.id, timeout: timeout)
-                events.append(.containerStopped(container.name))
-            }
-            _ = try await engine.remove(container.id)
-            events.append(.containerRemoved(container.name))
-        }
+        events += try await stopAndRemove(containers, composeFile: composeFile, timeout: timeout)
 
         // Remove networks. The backend can still consider a just-removed container
         // attached for a moment, so retry briefly instead of silently leaving the
@@ -448,14 +441,7 @@ public actor ComposeOrchestrator {
             try await ps(), of: service.map { [$0] } ?? Array(composeFile.services.keys), projectName: projectName)
 
         // Stop and remove targets
-        for container in targets {
-            if container.state.isActive {
-                _ = try await engine.stop(container.id)
-                events.append(.containerStopped(container.name))
-            }
-            _ = try await engine.remove(container.id)
-            events.append(.containerRemoved(container.name))
-        }
+        events += try await stopAndRemove(targets, composeFile: composeFile)
 
         // Recreate services
         var restarted: [(serviceName: String, info: ContainerInfo)] = []
@@ -493,7 +479,46 @@ public actor ComposeOrchestrator {
         stopFirst ? containers : containers.filter { !$0.state.isActive }
     }
 
+    /// The groups `containers` stop in, one group after the other: as in Docker, a service stops only
+    /// once all that depend on it have, and services that do not depend on each other stop together.
+    public nonisolated static func stopOrder(
+        _ containers: [ContainerInfo], composeFile: ComposeFile
+    ) -> [[ContainerInfo]] {
+        var turn: [String: Int] = [:]
+        // Reversed, each service comes after those that depend on it.
+        for name in composeFile.serviceOrder().reversed() {
+            for dependency in composeFile.services[name]?.dependsOn ?? [] {
+                turn[dependency] = max(turn[dependency] ?? 0, (turn[name] ?? 0) + 1)
+            }
+        }
+        return Dictionary(grouping: containers) { turn[$0.labels["com.mocker.compose.service"] ?? ""] ?? 0 }
+            .sorted { $0.key < $1.key }
+            .map(\.value)
+    }
+
     // MARK: - Private
+
+    /// Nothing of a group is removed when one of it does not stop: `restart` would not get to
+    /// create the others again. They are only stopped then, and `up` starts them.
+    private func stopAndRemove(
+        _ containers: [ContainerInfo], composeFile: ComposeFile, timeout: Int? = nil
+    ) async throws -> [ComposeEvent] {
+        var events: [ComposeEvent] = []
+        for group in Self.stopOrder(containers, composeFile: composeFile) {
+            let active = group.filter(\.state.isActive)
+            let results = await engine.stop(active.map(\.id), timeout: timeout)
+            for container in active {
+                // One that ended by itself meanwhile is fine.
+                do { _ = try results[container.id]?.get() } catch MockerError.containerNotRunning {}
+                events.append(.containerStopped(container.name))
+            }
+            for container in group {
+                _ = try await engine.remove(container.id)
+                events.append(.containerRemoved(container.name))
+            }
+        }
+        return events
+    }
 
     /// Inject other services' IPs into /etc/hosts of each just-started container.
     /// This enables service-name DNS resolution (e.g. "db:5432") in compose projects.

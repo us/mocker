@@ -631,10 +631,8 @@ struct ComposeKill: AsyncParsableCommand {
 
         let containers = try await orchestrator.ps()
         let targets = service.map { s in containers.filter { ComposeOrchestrator.belongs($0, to: s, projectName: project) } } ?? containers
-        for c in targets {
-            try? await engine.stop(c.id)
-            print(c.name)
-        }
+        _ = await engine.stop(targets.map(\.id))
+        for c in targets { print(c.name) }
     }
 }
 
@@ -1188,11 +1186,14 @@ struct ComposeStop: AsyncParsableCommand {
             ? containers
             : containers.filter { c in services.contains { ComposeOrchestrator.belongs(c, to: $0, projectName: project) } }
 
-        for c in targets {
-            if (try? await engine.stop(c.id, timeout: timeout)) != nil {
-                print("Container \(c.name)  Stopped")
-            } else {
-                FileHandle.standardError.write(Data("WARNING: could not stop \(c.name)\n".utf8))
+        for group in ComposeOrchestrator.stopOrder(targets, composeFile: composeFile) {
+            let results = await engine.stop(group.map(\.id), timeout: timeout)
+            for c in group {
+                if case .success = results[c.id] {
+                    print("Container \(c.name)  Stopped")
+                } else {
+                    FileHandle.standardError.write(Data("WARNING: could not stop \(c.name)\n".utf8))
+                }
             }
         }
     }
@@ -1323,11 +1324,13 @@ struct ComposeRm: AsyncParsableCommand {
         if removable.isEmpty {
             FileHandle.standardError.write(Data("No stopped containers\n".utf8))
         }
+        // One that ended by itself is fine; `remove` refuses one that still runs.
+        for group in ComposeOrchestrator.stopOrder(removable.filter(\.state.isActive), composeFile: composeFile) {
+            _ = await engine.stop(group.map(\.id))
+        }
         var failed = false
         for c in removable {
             do {
-                // One that ended by itself is fine; `remove` refuses one that still runs.
-                if c.state.isActive { _ = try? await engine.stop(c.id) }
                 _ = try await engine.remove(c.id)
                 print("Container \(c.name)  Removed")
             } catch {

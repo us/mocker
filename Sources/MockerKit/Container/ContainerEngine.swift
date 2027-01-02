@@ -13,11 +13,18 @@ public actor ContainerEngine {
     private let config: MockerConfig
     private let store: ContainerStore
     private let portProxy: PortProxy
+    private let cli: String
 
     private static let containerCLI = CLIResolver.resolve()
 
     public init(config: MockerConfig = MockerConfig()) throws {
+        try self.init(config: config, cli: Self.containerCLI)
+    }
+
+    /// - Parameter cli: the runtime's command, another one in tests.
+    init(config: MockerConfig, cli: String) throws {
         self.config = config
+        self.cli = cli
         self.store = try ContainerStore(path: config.containersPath)
         self.portProxy = PortProxy(proxiesDir: config.proxiesPath)
     }
@@ -297,26 +304,60 @@ public actor ContainerEngine {
     ///   killed. `compose stop`/`down` pass their `--timeout` here; it used to be parsed
     ///   and dropped, leaving every teardown on the runtime's own default.
     public func stop(_ identifier: String, timeout: Int? = nil) async throws -> ContainerInfo {
-        let container = try await resolve(identifier)
-        guard container.state == .running else {
-            throw MockerError.containerNotRunning(identifier)
+        guard let result = await stop([identifier], timeout: timeout)[identifier] else {
+            throw MockerError.containerNotFound(identifier)
         }
+        return try result.get()
+    }
 
+    /// Stop several containers at once, as Docker does. One that ignores the stop signal holds the
+    /// command for the whole timeout, so one after another the waits add up. The runtime's own `stop`
+    /// takes all the names and waits for them together.
+    /// - Returns: the outcome of each identifier; one that fails does not keep the others from stopping.
+    public func stop(
+        _ identifiers: [String], timeout: Int? = nil
+    ) async -> [String: Result<ContainerInfo, any Error>] {
+        var results: [String: Result<ContainerInfo, any Error>] = [:]
+        var running: [(identifier: String, container: ContainerInfo)] = []
+        let liveIDs = await liveIDs()
+        for identifier in identifiers {
+            do {
+                let container = try await resolve(identifier, liveIDs: liveIDs)
+                guard container.state == .running else { throw MockerError.containerNotRunning(identifier) }
+                running.append((identifier, container))
+            } catch {
+                results[identifier] = .failure(error)
+            }
+        }
+        guard !running.isEmpty else { return results }
+
+        var names: [String] = []
+        for (_, container) in running where !names.contains(container.name) { names.append(container.name) }
         var arguments = ["stop"]
         if let timeout { arguments += ["-t", String(timeout)] }
-        arguments.append(container.name)
-        let (_, exitCode) = try await runCLI(arguments)
-        guard exitCode == 0 else {
-            throw MockerError.operationFailed("failed to stop container \(container.name)")
+        arguments += names
+        let stoppedAll = (try? await runCLI(arguments))?.1 == 0
+        // One failure fails the whole command: the running set tells which ones did stop.
+        let stillLive = stoppedAll ? [] : await self.liveIDs()
+
+        for (identifier, container) in running {
+            guard let stillLive, !stillLive.contains(container.name), !stillLive.contains(container.id) else {
+                results[identifier] = .failure(
+                    MockerError.operationFailed("failed to stop container \(container.name)"))
+                continue
+            }
+            await portProxy.stop(containerID: container.id)
+            var updated = container
+            updated.state = .exited
+            updated.status = ContainerState.exited.displayString
+            do {
+                try await store.save(updated)
+                results[identifier] = .success(updated)
+            } catch {
+                results[identifier] = .failure(error)
+            }
         }
-
-        await portProxy.stop(containerID: container.id)
-
-        var updated = container
-        updated.state = .exited
-        updated.status = ContainerState.exited.displayString
-        try await store.save(updated)
-        return updated
+        return results
     }
 
     // MARK: - Remove
@@ -733,8 +774,12 @@ public actor ContainerEngine {
     /// runtime restarts or a container exits on its own. Every command resolves through
     /// here, so each one acts on the runtime's view instead of that record.
     private func resolve(_ identifier: String) async throws -> ContainerInfo {
+        try await resolve(identifier, liveIDs: liveIDs())
+    }
+
+    private func resolve(_ identifier: String, liveIDs: Set<String>?) async throws -> ContainerInfo {
         guard let container = try await store.find(identifier) else { throw MockerError.containerNotFound(identifier) }
-        guard let liveIDs = await liveIDs() else { return container }
+        guard let liveIDs else { return container }
         return try await reconcile(container, liveIDs: liveIDs)
     }
 
@@ -805,7 +850,7 @@ public actor ContainerEngine {
     @discardableResult
     private func runCLI(_ arguments: [String]) async throws -> (String, Int32) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: Self.containerCLI)
+        process.executableURL = URL(fileURLWithPath: cli)
         process.arguments = arguments
 
         let pipe = Pipe()
