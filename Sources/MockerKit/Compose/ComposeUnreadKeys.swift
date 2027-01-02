@@ -14,7 +14,7 @@ public struct ComposeUnreadKeys: Sendable {
         "build", "build.context", "build.dockerfile", "build.target", "build.args",
         "command", "entrypoint", "environment", "ports", "labels", "working_dir", "platform",
         "networks", "env_file", "user", "cap_add", "cap_drop", "init", "ulimits",
-        "depends_on", "depends_on.required", "profiles",
+        "depends_on", "depends_on.required", "depends_on.condition: service_healthy", "profiles",
         "volumes", "volumes.type", "volumes.source", "volumes.target", "volumes.read_only",
         // These two ask for what mocker does anyway.
         "volumes.consistency", "volumes.volume.nocopy",
@@ -166,7 +166,18 @@ public struct ComposeUnreadKeys: Sendable {
 extension ComposeFile {
     /// What `up` and `create` say about the keys without effect, for the services they start.
     public var unreadKeyWarnings: [String] {
-        unreadKeys.project.sorted().map { "\($0) is ignored" } + unreadKeys.warnings(for: Array(services.keys))
+        let names = Array(services.keys)
+        return unreadKeys.project.sorted().map { "\($0) is ignored" }
+            + withoutWaitedChecks(unreadKeys, names).warnings(for: names)
+    }
+
+    /// A healthcheck has an effect where one of the services waits for it.
+    private func withoutWaitedChecks(_ keys: ComposeUnreadKeys, _ names: [String]) -> ComposeUnreadKeys {
+        var keys = keys
+        for name in names.flatMap({ services[$0]?.healthyDependsOn ?? [] }) {
+            keys.services[name]?.remove("healthcheck")
+        }
+        return keys
     }
 
     /// The same for `compose run`, which also starts the dependencies. `replaced` are the keys its
@@ -177,6 +188,6 @@ extension ComposeFile {
             !replaced.contains { key == $0 || key.hasPrefix($0 + ".") }
         }
         let names = replaced.contains("depends_on") ? [service] : Array(filtering(services: [service]).services.keys)
-        return keys.warnings(for: names)
+        return withoutWaitedChecks(keys, names).warnings(for: names)
     }
 }

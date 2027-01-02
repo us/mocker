@@ -1217,6 +1217,7 @@ struct ComposeRun: AsyncParsableCommand, IgnoresOptions {
             var dependencies = composeFile.filtering(services: svc.dependsOn)
             dependencies.services[service] = nil
             _ = try await orchestrator.up(composeFile: dependencies, detach: true)
+            try await orchestrator.waitForDependencies(of: svc, in: composeFile)
         }
 
         var containerConfig = try await orchestrator.oneOffConfig(
