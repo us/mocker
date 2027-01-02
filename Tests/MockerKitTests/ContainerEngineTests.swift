@@ -505,3 +505,13 @@ struct ContainerEngineLiveStateTests {
         #expect(ContainerEngine.parseLSOutput(output) == ["web"])
     }
 }
+
+@Suite("Lines of a log")
+struct LogLinesTests {
+    @Test("blank lines stay, the end of the last line is none")
+    func blankLines() {
+        #expect(ContainerEngine.logLines("a\n\nb\n") == ["a", "", "b"])
+        #expect(ContainerEngine.logLines("a\nb") == ["a", "b"])
+        #expect(ContainerEngine.logLines("").isEmpty)
+    }
+}

@@ -311,7 +311,9 @@ mocker ps [OPTIONS]
 | `--latest` | `-l` | Show the latest created container |
 | `--size` | `-s` | Display total file sizes |
 
-Filters: `name`, `status`, `id`, `label` and `ancestor`. `ancestor=` takes a name, `name:tag`
+`--format` takes a template such as `'{{.Names}}\t{{.Status}}'`, `json`, or `table` and a template. A field it does not know is an error.
+
+Filters: `name` (a regular expression), `status`, `id`, `label` and `ancestor`. Several of one kind widen the list, except labels, which must all match. `ancestor=` takes a name, `name:tag`
 or image ID and matches the image itself, however the container was started (`alpine:3.20`,
 `docker.io/library/alpine:3.20` or the ID all find it); a bare name means `:latest`, as in Docker.
 
@@ -346,11 +348,9 @@ mocker logs [OPTIONS] CONTAINER
 | Flag | Short | Description |
 |------|-------|-------------|
 | `--follow` | `-f` | Follow log output |
-| `--tail` | `-n` | Number of lines to show from the end |
-| `--since` | | Show logs since timestamp |
-| `--until` | | Show logs before a timestamp |
-| `--timestamps` | `-t` | Show timestamps |
-| `--details` | | Show extra details provided to logs |
+| `--tail` | `-n` | Number of lines to show from the end, or `all` |
+
+Accepted for compatibility, without effect; mocker names them in a warning: `--since`, `--until`, `--timestamps`, `--details`.
 
 ### `mocker inspect`
 

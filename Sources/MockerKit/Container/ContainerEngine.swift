@@ -389,8 +389,15 @@ public actor ContainerEngine {
     public func logs(_ identifier: String, tail: Int? = nil) async throws -> [String] {
         let container = try await resolve(identifier)
         let (output, _) = try await runCLI(["logs", container.name])
-        let lines = output.components(separatedBy: "\n").filter { !$0.isEmpty }
+        let lines = Self.logLines(output)
         return tail.map { Array(lines.suffix($0)) } ?? lines
+    }
+
+    /// The lines of a log, blank ones included; only the end of the last line is no line of its own.
+    static func logLines(_ output: String) -> [String] {
+        var lines = output.components(separatedBy: "\n")
+        if lines.last == "" { lines.removeLast() }
+        return lines
     }
 
     /// Print the log, then new lines as they appear, until the container has exited.

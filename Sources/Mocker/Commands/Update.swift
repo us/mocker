@@ -2,7 +2,7 @@ import ArgumentParser
 import MockerKit
 import Foundation
 
-struct Update: AsyncParsableCommand {
+struct Update: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         abstract: "Update configuration of one or more containers"
     )
@@ -52,6 +52,21 @@ struct Update: AsyncParsableCommand {
     @Option(name: .customLong("memory-swap"), help: "Swap limit equal to memory plus swap: -1 to enable unlimited swap")
     var memorySwap: String?
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if cpuShares != nil { ignored.append("--cpu-shares") }
+        if restart != nil { ignored.append("--restart") }
+        if pidsLimit != nil { ignored.append("--pids-limit") }
+        if blkioWeight != nil { ignored.append("--blkio-weight") }
+        if cpuPeriod != nil { ignored.append("--cpu-period") }
+        if cpuQuota != nil { ignored.append("--cpu-quota") }
+        if cpuRtPeriod != nil { ignored.append("--cpu-rt-period") }
+        if cpuRtRuntime != nil { ignored.append("--cpu-rt-runtime") }
+        if cpusetCpus != nil { ignored.append("--cpuset-cpus") }
+        if cpusetMems != nil { ignored.append("--cpuset-mems") }
+        return ignored
+    }
+
     func run() async throws {
         // Apple's Containerization runtime has no `container update` equivalent: a
         // container's VM (and therefore its memory/CPU allocation) is sized once at
@@ -68,6 +83,7 @@ struct Update: AsyncParsableCommand {
             )
         }
 
+        warnAboutIgnoredOptions()
         for identifier in containers {
             print(identifier)
         }

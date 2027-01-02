@@ -1,7 +1,7 @@
 import ArgumentParser
 import MockerKit
 
-struct Logs: AsyncParsableCommand {
+struct Logs: AsyncParsableCommand, IgnoresOptions {
     static let configuration = CommandConfiguration(
         abstract: "Fetch the logs of a container"
     )
@@ -13,7 +13,7 @@ struct Logs: AsyncParsableCommand {
     var follow = false
 
     @Option(name: [.customShort("n"), .long], help: "Number of lines to show from the end of the logs")
-    var tail: Int?
+    var tail: TailCount?
 
     @Option(name: .long, help: "Show logs since timestamp (e.g. 2021-01-01T00:00:00Z)")
     var since: String?
@@ -27,14 +27,24 @@ struct Logs: AsyncParsableCommand {
     @Flag(name: .long, help: "Show extra details provided to logs")
     var details = false
 
+    var ignoredOptions: [String] {
+        var ignored: [String] = []
+        if since != nil { ignored.append("--since") }
+        if until != nil { ignored.append("--until") }
+        if timestamps { ignored.append("--timestamps") }
+        if details { ignored.append("--details") }
+        return ignored
+    }
+
     func run() async throws {
+        warnAboutIgnoredOptions()
         let config = MockerConfig()
         let engine = try ContainerEngine(config: config)
         if follow {
-            try await engine.followLogs(container, tail: tail)
+            try await engine.followLogs(container, tail: tail?.lines)
             return
         }
-        for line in try await engine.logs(container, tail: tail) {
+        for line in try await engine.logs(container, tail: tail?.lines) {
             print(line)
         }
     }
