@@ -178,8 +178,6 @@ public actor ComposeOrchestrator {
         }
 
         // Start services in dependency order
-        var changed = false
-
         for action in actions {
             let serviceName = action.serviceName
             switch action.kind {
@@ -193,17 +191,16 @@ public actor ComposeOrchestrator {
                 // containers, it just doesn't recreate them.
                 if let existing = observed.first(where: { $0.serviceName == serviceName }) {
                     events.append(.containerRunning(try await engine.start(existing.name).name))
-                    changed = true
                 }
             case .noOp, .removeAndRecreate:
                 guard let config = configs[serviceName] else { continue }
                 _ = try await engine.run(config)
-                changed = true
                 events.append(.containerStarted("\(projectName)-\(serviceName)-1"))
             }
         }
 
-        if changed { await injectServiceHostnames() }
+        // Also when nothing was started: an earlier `up` may have failed before it wrote the names.
+        await injectServiceHostnames()
 
         return events
     }
@@ -596,7 +593,10 @@ public actor ComposeOrchestrator {
                 return (address, peer.serviceName)
             }
 
-            if await Self.writeHosts(entries, services: services, containerID: target.info.id) { continue }
+            let others = services.subtracting([target.serviceName])
+            if await Self.writeHosts(entries, services: others, containerID: target.info.id) { continue }
+            // Nothing to find, nothing to warn about.
+            guard !entries.isEmpty else { continue }
             // A container that has already done its work needs no names.
             let current = (try? await ps())?.first { $0.id == target.info.id }
             guard current?.state.isActive == true else { continue }
