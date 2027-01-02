@@ -55,6 +55,7 @@ struct ListFormatTests {
         #expect(try names("name=web") == ["web", "web-db"])
         #expect(try names("name=^web$") == ["web"])
         #expect(try names("name=^/web$") == ["web"])
+        #expect(try names("name=^[^w]") == ["cache"])
         #expect(try names("name=[") == [])
     }
 
