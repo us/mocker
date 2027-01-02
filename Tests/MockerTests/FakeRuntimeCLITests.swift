@@ -70,8 +70,11 @@ struct FakeRuntimeCLITests {
                     [ -e ../interrupt ] && { kill -INT $PPID; sleep 1; }
                     printf '%s\\n' "$@" > ../run-args
                     [ "$3" = "$(cat ../broken-run 2>/dev/null)" ] && { echo 'Error: no such kernel' >&2; exit 1; }
-                    touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
-                  exec) [ "$6" != tee ] || cat >/dev/null; [ -e ../lenient ] ;;
+                    [ -e "../exits-$3" ] || touch "./$3"; echo '"configuration":{}' > "../all/$3"; echo "$3" ;;
+                  exec) [ "$6" != tee ] || cat >/dev/null; [ -e ../lenient ] && exit 0
+                    [ "$2" = -i ] && exit 1
+                    n=$(cat ../tries 2>/dev/null || echo 0); echo $((n+1)) > ../tries
+                    [ "$n" -ge "$(cat ../failing 2>/dev/null || echo 0)" ] ;;
                   *) [ -e ../lenient ] ;;
                 esac
                 """.write(to: root.appendingPathComponent("container"), atomically: true, encoding: .utf8)
@@ -142,6 +145,14 @@ struct FakeRuntimeCLITests {
                 {"shop-web:latest":{"mediaType":"application/vnd.oci.image.index.v1+json","digest":"\(digest)","size":1}}
                 """.write(toFile: store + "/state.json", atomically: true, encoding: .utf8)
         }
+
+        /// The first `count` commands run in a container fail.
+        func failExec(_ count: Int) throws {
+            try "\(count)".write(to: root.appendingPathComponent("failing"), atomically: true, encoding: .utf8)
+        }
+
+        /// A container of this name exits as soon as it is run.
+        func exits(_ name: String) throws { try Data().write(to: root.appendingPathComponent("exits-\(name)")) }
 
         func breakBuild() throws { try Data().write(to: root.appendingPathComponent("broken-build")) }
 
@@ -473,6 +484,84 @@ struct FakeRuntimeCLITests {
             try m.mocker("compose", "down")
             #expect(try m.running == ["shop-debug-1"])
             #expect(try await m.recorded() == ["shop-debug-1"])
+        }
+    }
+
+    private static func waitingFile(
+        _ healthcheck: String = "{test: [CMD, pg_isready, -q], interval: 10ms, retries: 3}", required: Bool = true
+    ) -> String {
+        """
+        services:
+          db: {build: ., healthcheck: \(healthcheck)}
+          web: {build: ., depends_on: {db: {condition: service_healthy, required: \(required)}}}
+        """
+    }
+
+    /// The services `up` started and the health checks it ran, in order.
+    private func startsAndChecks(_ machine: Machine) throws -> [String] {
+        try machine.calls.compactMap { call in
+            let words = call.split(separator: " ").map(String.init)
+            if words.first == "run" { return "run \(words[2])" }
+            return words.first == "exec" && words[1] != "-i" ? call : nil
+        }
+    }
+
+    @Test("compose up starts a service once the healthcheck of its dependency passes")
+    func composeWaitsForHealthy() async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile())
+            try m.dockerfile()
+            try m.failExec(2)
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+            #expect(!up.err.contains("ignored"), "\(up.err)")
+            let check = "exec shop-db-1 pg_isready -q"
+            #expect(try startsAndChecks(m) == ["run shop-db-1", check, check, check, "run shop-web-1"])
+        }
+    }
+
+    @Test("compose up fails and leaves the dependent out when the dependency cannot get healthy", arguments: [
+        ("{test: exit 1, interval: 10ms, retries: 2}", false, "is unhealthy", 3),
+        ("{test: exit 1, interval: 10ms}", true, "exited", 0),
+        ("{disable: true}", false, "has no healthcheck", 0),
+    ])
+    func composeUnhealthy(healthcheck: String, exits: Bool, why: String, checks: Int) async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile(healthcheck))
+            try m.dockerfile()
+            try m.failExec(100)
+            if exits { try m.exits("shop-db-1") }
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code != 0)
+            #expect(up.err.contains("shop-db-1 \(why)"), "\(up.err)")
+            #expect(try startsAndChecks(m)
+                == ["run shop-db-1"] + Array(repeating: "exec shop-db-1 /bin/sh -c exit 1", count: checks))
+        }
+    }
+
+    @Test("compose up warns and goes on when a dependency that is not required is unhealthy")
+    func composeOptionalUnhealthy() async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile("{test: exit 1, interval: 10ms, retries: 1}", required: false))
+            try m.dockerfile()
+            try m.failExec(100)
+            let up = try m.mocker("compose", "up", "-d")
+            #expect(up.code == 0, "\(up.err)")
+            #expect(up.err.contains("WARNING: optional dependency db"), "\(up.err)")
+            #expect(try m.running == ["shop-db-1", "shop-web-1"])
+        }
+    }
+
+    @Test("compose run waits for the healthy dependencies of the service")
+    func composeRunWaits() async throws {
+        try await machine { m in
+            try m.compose(Self.waitingFile())
+            try m.dockerfile()
+            try m.failExec(1)
+            let run = try m.mocker("compose", "run", "-d", "web")
+            #expect(run.code == 0, "\(run.err)")
+            let calls = try startsAndChecks(m)
+            #expect(calls.count == 4 && calls.last?.hasPrefix("run shop-web-run-") == true, "\(calls)")
         }
     }
 

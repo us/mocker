@@ -66,11 +66,19 @@ services that set it. The file still runs. These keys are honoured:
 | top level | `services`, `networks`, `volumes`, `include`, `name` |
 | service | `image`, `build`, `command`, `entrypoint`, `environment`, `ports`, `volumes`, `networks`, `depends_on`, `labels`, `working_dir`, `platform`, `mem_limit`, `shm_size`, `cpus`, `cap_add`, `cap_drop`, `init`, `ulimits`, `profiles`, `env_file`, `user` |
 | `build` | `context`, `dockerfile`, `target`, `args` |
-| `depends_on` | `condition: service_started` (start order only) |
+| `depends_on` | `condition: service_started` (start order only) and `service_healthy`, `required` |
+| `healthcheck` | `test`, `interval`, `timeout`, `retries`, `start_period`, `start_interval`, `disable`; only where a service waits for it |
 | `deploy` | `resources.limits.memory`, `resources.limits.cpus` |
 | long `volumes` entry | `type` (`volume`, `bind`), `source`, `target`, `read_only` |
 | `networks.<name>` | `driver` (`bridge`), `name`, `external` |
 | `volumes.<name>` | `name`, `external` |
+
+With `depends_on: {db: {condition: service_healthy}}`, `up`, `create` and `run` start the service only when the
+`healthcheck` of `db` has passed. mocker runs the check itself, in the container, and only while it waits: no health
+status is kept or shown, and the `HEALTHCHECK` of an image is not read. The first try is made at once and does not count
+towards `retries`. When `db` exits, is unhealthy or has no `healthcheck`, the service is not started and the command
+fails; with `required: false` it warns and goes on. `restart` and `start` do not wait.
+`condition: service_completed_successfully` is not honoured, as the runtime gives no exit code.
 
 `compose run` uses the service in the same way as `up`, with these differences, as in Docker:
 

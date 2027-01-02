@@ -743,6 +743,10 @@ public struct ComposeService: Sendable {
     var optionalDependsOn: Set<String> = []
     /// Dependencies whose `required` this file says, the list form for all: only they change it.
     var requiredSaid: Set<String> = []
+    /// The entries of `dependsOn` with `condition: service_healthy`.
+    var healthyDependsOn: Set<String> = []
+    /// Not part of the hash: it changes nothing about the container.
+    public var healthcheck: ComposeHealthcheck?
     public var profiles: [String] = []
     public var restart: String?
     public var labels: [String: String]
@@ -907,6 +911,18 @@ public struct ComposeService: Sendable {
         })
         service.optionalDependsOn = Set((dict["depends_on"] as? [String: Any] ?? [:])
             .filter { ComposeFile.bool(($0.value as? [String: Any])?["required"]) == false }.keys)
+        for (dependency, options) in dict["depends_on"] as? [String: Any] ?? [:] {
+            switch ComposeFile.text((options as? [String: Any])?["condition"]) {
+            case "service_healthy": service.healthyDependsOn.insert(dependency)
+            case nil, "service_started", "service_completed_successfully": break
+            case let condition?:
+                throw MockerError.composeParseError(
+                    "service \"\(name)\": unknown condition \"\(condition)\" in depends_on \"\(dependency)\"")
+            }
+        }
+        service.healthcheck = try (dict["healthcheck"] as? [String: Any]).map {
+            try ComposeHealthcheck($0, service: name)
+        }
         service.profiles = (dict["profiles"] as? [Any] ?? []).map { "\($0)" }
         service.user = parseStringValue(dict["user"])
         // Written at all, also empty or null, they take the place of an earlier file's.
@@ -975,6 +991,10 @@ public struct ComposeService: Sendable {
         // A later entry for a dependency also says whether it is required.
         result.optionalDependsOn = optionalDependsOn.subtracting(other.requiredSaid).union(other.optionalDependsOn)
         result.requiredSaid.formUnion(other.requiredSaid)
+        // Every later entry for a dependency states its condition, the list form `service_started`.
+        result.healthyDependsOn = result.healthyDependsOn.subtracting(other.dependsOn).union(other.healthyDependsOn)
+        result.healthcheck = result.healthcheck.flatMap { base in other.healthcheck.map { base.merged(with: $0) } }
+            ?? other.healthcheck ?? result.healthcheck
         result.profiles = Self.union(result.profiles, other.profiles, by: { $0 })
         // What was wrong with a mount the later file defines anew no longer matters.
         let redefined = Set(other.volumes.map(Self.volumeTarget).flatMap { [$0, ":\($0)"] })
@@ -1000,7 +1020,8 @@ public struct ComposeService: Sendable {
             case "ports": ports = []
             case "volumes": (volumes, volumeErrors, volumeWarnings) = ([], [], [])
             case "networks": networks = []
-            case "depends_on": (dependsOn, optionalDependsOn, requiredSaid) = ([], [], [])
+            case "depends_on": (dependsOn, optionalDependsOn, requiredSaid, healthyDependsOn) = ([], [], [], [])
+            case "healthcheck": healthcheck = nil
             case "profiles": profiles = []
             case "restart": restart = nil
             case "hostname": hostname = nil

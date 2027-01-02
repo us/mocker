@@ -26,11 +26,11 @@ public enum ComposeImageRemoval: String, Sendable, CaseIterable {
 
 /// Orchestrates multi-container deployments from a compose file.
 public actor ComposeOrchestrator {
-    private let engine: ContainerEngine
+    let engine: ContainerEngine
     private let imageManager: ImageManager
     private let networkManager: NetworkManager
     private let volumeManager: VolumeManager
-    private let projectName: String
+    let projectName: String
     private let projectDir: URL
     /// Where a build writes its progress: `compose run` keeps stdout for the command.
     private let buildOutput: FileHandle
@@ -138,8 +138,12 @@ public actor ComposeOrchestrator {
         }
 
         // Start services in dependency order
+        var healthy: Set<String> = []
         for action in actions {
             let serviceName = action.serviceName
+            if action.kind != .keep, let service = composeFile.services[serviceName] {
+                healthy.formUnion(try await waitForDependencies(of: service, in: composeFile, healthy: healthy))
+            }
             switch action.kind {
             case .keep:
                 // Already running and config-hash matches: true no-op, no engine calls.
