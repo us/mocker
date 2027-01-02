@@ -292,6 +292,10 @@ struct ComposeConfigTests {
             working_dir: /srv
             platform: linux/arm64
             shm_size: 64m
+            cap_add: [NET_ADMIN]
+            cap_drop: [ALL]
+            init: true
+            ulimits: {nofile: {soft: 1024, hard: 2048}, nproc: 512}
             memswap_limit: 2g
             deploy:
               resources: {limits: {pids: 100}}

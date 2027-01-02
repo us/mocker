@@ -64,7 +64,7 @@ services that set it. The file still runs. These keys are honoured:
 | Where | Keys |
 |---|---|
 | top level | `services`, `networks`, `volumes`, `include`, `name` |
-| service | `image`, `build`, `command`, `entrypoint`, `environment`, `ports`, `volumes`, `networks`, `depends_on`, `labels`, `working_dir`, `platform`, `mem_limit`, `cpus`, `profiles`, `env_file`, `user` |
+| service | `image`, `build`, `command`, `entrypoint`, `environment`, `ports`, `volumes`, `networks`, `depends_on`, `labels`, `working_dir`, `platform`, `mem_limit`, `shm_size`, `cpus`, `cap_add`, `cap_drop`, `init`, `ulimits`, `profiles`, `env_file`, `user` |
 | `build` | `context`, `dockerfile`, `target`, `args` |
 | `depends_on` | `condition: service_started` (start order only) |
 | `deploy` | `resources.limits.memory`, `resources.limits.cpus` |
